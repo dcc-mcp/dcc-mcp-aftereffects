@@ -21,7 +21,7 @@ def test_install_runbook_covers_standard_lifecycle_and_platform_boundaries():
         assert platform in text
     for verb in ("install", "status", "verify", "upgrade", "uninstall"):
         assert f"dcc-mcp-aftereffects {verb}" in text
-    assert "dcc-mcp-cli wait-ready --dcc-type aftereffects" in text
+    assert "dccmcp wait-ready --dcc-type aftereffects" in text
     assert "https://raw.githubusercontent.com/dcc-mcp/dcc-mcp-aftereffects/main/install.md" in text
     assert "%APPDATA%\\Adobe\\CEP\\extensions" in text
     assert "~/Library/Application Support/Adobe/CEP/extensions" in text
