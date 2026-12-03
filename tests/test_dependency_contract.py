@@ -11,7 +11,7 @@ def test_ci_exercises_floor_and_latest_compatible_dependencies():
     assert job["strategy"]["matrix"]["lane"] == ["floor", "latest"]
     steps = {step.get("name"): step for step in job["steps"]}
     assert steps["Install floor dependencies"]["run"] == (
-        'python -m pip install -e ".[dev]" "dcc-mcp-core==0.20.14"'
+        'python -m pip install -e ".[dev]" "dcc-mcp-core==0.22.2"'
     )
     assert steps["Install latest compatible dependencies"]["run"] == (
         'python -m pip install --upgrade --upgrade-strategy eager -e ".[dev]"'
