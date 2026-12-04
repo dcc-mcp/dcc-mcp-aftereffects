@@ -45,7 +45,7 @@ INSTALL_SOP_SCHEMA_SHA256_REVISION_2 = (
 # Integrity pins for the Install SOP artifact shipped inside dcc-mcp-core, as a
 # whitelist of exact `(size, sha256)` pairs keyed by artifact `$id`.
 #
-# The installed core is resolved at runtime and the floor is `>=0.20.14`, so
+# The installed core is resolved at runtime and the floor is `>=0.22.2`, so
 # every byte-exact revision a supported core has published must be accepted or
 # preflight rejects a legitimate core. An entry admits only exact,
 # distribution-owned bytes -- never a range, and never content that the core
