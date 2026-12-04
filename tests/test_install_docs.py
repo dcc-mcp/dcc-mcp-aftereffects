@@ -10,7 +10,7 @@ def test_install_runbook_covers_standard_lifecycle_and_platform_boundaries():
         "## Requirements",
         "## Supported versions",
         "## Agent quick path",
-        "## Manual host-side path",
+        "## Manual precondition setup",
         "## Verify",
         "## Upgrade",
         "## Uninstall",

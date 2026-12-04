@@ -99,9 +99,10 @@ dcc-mcp-aftereffects verify --json --dcc-path "<host>" --python "<python>"
 dccmcp list
 ```
 
-For hosts where that lifecycle cannot run, the legacy install-only alias and
-manual file placement remain host-side supplements; see
-[manual host-side path](install.md#manual-host-side-path). They are not the recommended route.
+If the lifecycle preconditions must be prepared by hand, see
+[manual precondition setup](install.md#manual-precondition-setup). It still uses
+the same adapter-owned, receipt-backed `install` and `verify` lifecycle and is
+not an alternative installation route.
 
 On Windows, `--dcc-path` may select a relocated `AfterFX.exe` outside the default
 Adobe folder layout. It still requires a valid Adobe signature, After Effects

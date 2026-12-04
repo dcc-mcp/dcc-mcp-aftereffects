@@ -146,11 +146,13 @@ All lifecycle verbs accept the uniform flags `--json`, `--yes`, `--dry-run`,
 | 40 | import or typed verify-to-usable probe failed |
 | 50 | After Effects must release/reload a locked or newly installed CEP extension |
 
-## Manual host-side path
+## Manual precondition setup
 
-The CLI-driven, receipt-backed lifecycle above is the standard path. Manual
-file placement is only a host-side supplement for hosts where that lifecycle
-cannot run; it is not the recommended installation route.
+The CLI-driven, receipt-backed lifecycle above is the standard path. This
+section is for operators who need to prepare its preconditions by hand; it is
+not an alternative installation route. Steps 4 and 5 still run the same
+adapter-owned `install` lifecycle and keep its receipt, staging, rollback and
+verification guarantees.
 
 1. Install the adapter wheel in the Python environment that will run the
    sidecar: `python -m pip install --upgrade dcc-mcp-aftereffects`.
