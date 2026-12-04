@@ -26,61 +26,83 @@ Re-run the generator after changing the catalog.
 
 ## Agent workflow
 
-AI agents should use the shared gateway through `dcc-mcp-cli`; IDE users may
+AI agents use `dccmcp` for discovery and calls; the default local profile may
+call an instance directly, while gateway routing is available. IDE users may
 continue to use the MCP endpoint. Prefer typed skills and tools over raw scripts.
 
 ### Install or update the CLI
 
-`dcc-mcp-cli` is the preferred control path for every shell-capable agent. If
-it is missing, ask the user before installing the latest official release:
+`dccmcp` is the standard control path for every shell-capable agent. The
+`dcc-mcp-cli` executable remains a compatibility alias for existing automation.
+Install the official standalone release from the
+[CLI repository](https://github.com/dcc-mcp/dcc-mcp-cli#install). If `dccmcp`
+is missing, ask the user before running one of the official installers:
 
 ```bash
 # Linux/macOS
-curl -fsSL https://raw.githubusercontent.com/dcc-mcp/dcc-mcp-core/main/scripts/install-cli.sh | sh
+curl -fL https://raw.githubusercontent.com/dcc-mcp/dcc-mcp-cli/main/scripts/install-cli.sh -o install-cli.sh
+sh ./install-cli.sh
 
 # Windows PowerShell
-powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/dcc-mcp/dcc-mcp-core/main/scripts/install-cli.ps1 | iex"
+Invoke-WebRequest https://raw.githubusercontent.com/dcc-mcp/dcc-mcp-cli/main/scripts/install-cli.ps1 -OutFile .\install-cli.ps1
+& .\install-cli.ps1
 ```
 
 Keep an official build current through the release manifest:
 
 ```bash
-dcc-mcp-cli update check
-dcc-mcp-cli update apply
+dccmcp update check
+dccmcp update
 ```
 
-`update apply` downloads and stages the latest CLI for the next launch. It
+`dccmcp update` downloads and stages the latest CLI for the next launch. It
 does not update a running `dcc-mcp-server`; update that server in its own
 environment.
 
 ```bash
-dcc-mcp-cli dcc-types
-dcc-mcp-cli list
-dcc-mcp-cli search --query "<task>" --dcc-type aftereffects
-dcc-mcp-cli describe <tool-slug>
-dcc-mcp-cli call <tool-slug> --json '{"key":"value"}'
+dccmcp dcc-types
+dccmcp list
+dccmcp search --query "<task>" --dcc-type aftereffects
+dccmcp describe <tool-slug>
+dccmcp call <tool-slug> --json '{"key":"value"}'
 ```
 
 `dcc-types` reports release-catalog support; `list` reports live sessions. If a
-tool belongs to an inactive progressive skill, call `dcc-mcp-cli load-skill <skill-name> --dcc-type aftereffects` before retrying. For post-task improvement,
-attach a stable session id with `--meta-json`, query `dcc-mcp-cli stats --range 24h --session-id <task-id>`, then pass the bounded evidence to the
+search returns a `next_step`, follow it to load a skill or describe the tool
+before calling it. For post-task improvement, route task calls with
+`--require-gateway --agent-session-id <task-id>`, then query
+`dccmcp stats --range 24h --session-id <task-id>`. Direct local MCP calls are
+not included in gateway statistics. Pass the bounded evidence to the
 `review_skill_improvement` prompt from `dcc-mcp-skills-creator`.
 
 
-MCP adapter for Adobe After Effects, built on the shared `adobepy` broker, CEP bridge, and typed facade.
+## Install the adapter
+
+MCP adapter for Adobe After Effects, built on the shared `adobepy` broker, CEP
+bridge, and typed facade. Install the `dccmcp` CLI first as described under
+[Install or update the CLI](#install-or-update-the-cli); the adapter wheel does
+not provide it. Then install the adapter lifecycle in the Python environment
+that will run the sidecar:
 
 ```bash
-pip install dcc-mcp-aftereffects
+python -m pip install dcc-mcp-aftereffects
 ```
 
-Use the standard adapter-owned lifecycle; it stages the official adobepy CEP
-bridge without putting `ADOBEPY_TOKEN` in process arguments:
+Use the adapter-owned lifecycle; it stages the official adobepy CEP bridge
+without putting `ADOBEPY_TOKEN` in process arguments. Confirm the running
+instance is registered through the CLI:
 
 ```bash
 dcc-mcp-aftereffects install --json --dry-run --dcc-path "<host>" --python "<python>"
 dcc-mcp-aftereffects install --json --yes --dcc-path "<host>" --python "<python>"
 dcc-mcp-aftereffects verify --json --dcc-path "<host>" --python "<python>"
+dccmcp list
 ```
+
+If the lifecycle preconditions must be prepared by hand, see
+[manual precondition setup](install.md#manual-precondition-setup). It still uses
+the same adapter-owned, receipt-backed `install` and `verify` lifecycle and is
+not an alternative installation route.
 
 On Windows, `--dcc-path` may select a relocated `AfterFX.exe` outside the default
 Adobe folder layout. It still requires a valid Adobe signature, After Effects
@@ -92,8 +114,8 @@ For an Internal deployment with an approved prebuilt CEP bridge, the shared
 CLI can link the bridge directly into the Adobe CEP extension root:
 
 ```powershell
-dcc-mcp-cli install --dcc-type aftereffects `
-  --plugin-source F:\studio\artifacts\aftereffects-cep-bridge `
+dccmcp install --dcc-type aftereffects `
+  --plugin-source "<approved-cep-bridge-root>" `
   --adobe-debug-root "$env:APPDATA\Adobe\CEP\extensions" `
   --execute
 ```
@@ -104,7 +126,7 @@ require a Developer Tool, but it is only valid for a bridge that has already
 been built and approved. The adapter-owned installer remains canonical for
 adobepy provisioning, generated CEP bridges, receipts, upgrades, and
 uninstall. Restart After Effects if it has already cached the extension, then
-use `dcc-mcp-cli wait-ready --dcc-type aftereffects` to verify the live bridge.
+use `dccmcp wait-ready --dcc-type aftereffects` to verify the live bridge.
 
 See [install.md](install.md) for supported Windows/macOS paths, the Linux
 boundary, adobepy CLI provisioning, receipt-driven upgrade/uninstall, stable
@@ -152,6 +174,6 @@ connection capability, and readiness stays fail-closed.
 Load a group before first use when progressive loading is enabled:
 
 ```bash
-dcc-mcp-cli load-skill aftereffects-layers --dcc-type aftereffects
-dcc-mcp-cli search --query "create text layer" --dcc-type aftereffects
+dccmcp load-skill aftereffects-layers --dcc-type aftereffects
+dccmcp search --query "create text layer" --dcc-type aftereffects
 ```

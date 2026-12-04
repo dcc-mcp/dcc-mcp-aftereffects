@@ -37,7 +37,7 @@ def test_adapter_uses_shared_adobepy_runtime():
     assert str(adobepy.specifier) == "==0.12.0"
     assert adobepy.specifier.contains("0.12.0")
     assert not adobepy.specifier.contains("0.8.0")
-    assert '"dcc-mcp-core>=0.20.14,<1.0.0"' in contents
+    assert '"dcc-mcp-core>=0.22.2,<1.0.0"' in contents
     assert not (root / "src" / "dcc_mcp_aftereffects" / "bridge.py").exists()
 
 
@@ -51,7 +51,7 @@ def test_built_wheel_skills_match_package_and_install_core_contract(tmp_path):
         text=True,
     )
     wheel = next(tmp_path.glob("*.whl"))
-    expected = ">=0.20.14,<1.0.0"
+    expected = ">=0.22.2,<1.0.0"
     with zipfile.ZipFile(wheel) as archive:
         metadata_name = next(
             name for name in archive.namelist() if name.endswith(".dist-info/METADATA")
@@ -62,7 +62,7 @@ def test_built_wheel_skills_match_package_and_install_core_contract(tmp_path):
             for value in metadata.get_all("Requires-Dist", [])
             if Requirement(value).name == "dcc-mcp-core"
         )
-        assert str(core.specifier) == "<1.0.0,>=0.20.14"
+        assert str(core.specifier) == "<1.0.0,>=0.22.2"
         skills = [
             name for name in archive.namelist() if "/skills/" in name and name.endswith("/SKILL.md")
         ]

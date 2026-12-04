@@ -16,7 +16,7 @@ point and do not claim catalog installation is complete.
   a renamed executable or copied unsigned bundle is rejected.
 - **Python:** 3.9 or newer for the adapter sidecar; this is not After Effects'
   embedded ExtendScript runtime.
-- **dcc-mcp-core:** `>=0.20.14,<1.0.0` in the selected Python environment.
+- **dcc-mcp-core:** `>=0.22.2,<1.0.0` in the selected Python environment.
 - **adobepy:** Python SDK 0.12.0 plus the matching audited `adobepy` CLI binary.
 - **Authentication:** one non-empty `ADOBEPY_TOKEN` shared by the broker and
   CEP bridge.
@@ -49,7 +49,7 @@ bridge. In that case the shared Core CLI can create an idempotent directory
 link without copying the bridge or using a Developer Tool:
 
 ```powershell
-dcc-mcp-cli install --dcc-type aftereffects `
+dccmcp install --dcc-type aftereffects `
   --plugin-source <cep-bridge-root> `
   --adobe-debug-root "$env:APPDATA\Adobe\CEP\extensions" `
   --execute
@@ -61,7 +61,7 @@ and source mapping; the public adapter package does not claim to contain a
 static `aftereffects_cep` source tree. Use `DCC_MCP_PLUGIN_SOURCE` and
 `DCC_MCP_ADOBE_DEBUG_ROOT` for stable workstation profiles. A filesystem link
 does not prove that After Effects loaded the extension, so run the adapter
-verification and `dcc-mcp-cli wait-ready --dcc-type aftereffects` afterward.
+verification and `dccmcp wait-ready --dcc-type aftereffects` afterward.
 The adapter-owned lifecycle below remains the production path for generated
 bridges, trust checks, receipts, upgrades, and uninstall.
 
@@ -71,9 +71,9 @@ Current adapter release: **0.8.0** <!-- x-release-please-version -->
 
 | Adapter | dcc-mcp-core | After Effects | Python | Platform |
 |---|---|---|---|---|
-| Current release | >=0.20.14,<1.0.0 | >=24.0 | >=3.9 | Windows 10/11 x64 |
-| Current release | >=0.20.14,<1.0.0 | >=24.0 | >=3.9 | macOS discovery only; no allowlisted CLI release yet |
-| Current release | >=0.20.14,<1.0.0 | unavailable | >=3.9 | Linux package development only; no host install |
+| Current release | >=0.22.2,<1.0.0 | >=24.0 | >=3.9 | Windows 10/11 x64 |
+| Current release | >=0.22.2,<1.0.0 | >=24.0 | >=3.9 | macOS discovery only; no allowlisted CLI release yet |
+| Current release | >=0.22.2,<1.0.0 | unavailable | >=3.9 | Linux package development only; no host install |
 
 Default host and profile paths are:
 
@@ -114,8 +114,11 @@ before any directory is changed.
 
 ## Agent quick path
 
-Set the secret and supported CLI in the operator environment without printing
-the secret. Then inspect the non-mutating plan:
+Install the official `dccmcp` CLI first using the
+[CLI instructions](README.md#install-or-update-the-cli); the adapter wheel does
+not provide it and `dcc-mcp-cli` remains a compatibility alias. Set the secret
+and supported CLI in the operator environment without printing the secret.
+Then inspect the non-mutating plan:
 
 ```text
 dcc-mcp-aftereffects install --dcc-path "<absolute After Effects path>" --python "<adapter python>" --json --dry-run
@@ -143,7 +146,13 @@ All lifecycle verbs accept the uniform flags `--json`, `--yes`, `--dry-run`,
 | 40 | import or typed verify-to-usable probe failed |
 | 50 | After Effects must release/reload a locked or newly installed CEP extension |
 
-## Manual path
+## Manual precondition setup
+
+The CLI-driven, receipt-backed lifecycle above is the standard path. This
+section is for operators who need to prepare its preconditions by hand; it is
+not an alternative installation route. Steps 4 and 5 still run the same
+adapter-owned `install` lifecycle and keep its receipt, staging, rollback and
+verification guarantees.
 
 1. Install the adapter wheel in the Python environment that will run the
    sidecar: `python -m pip install --upgrade dcc-mcp-aftereffects`.
@@ -204,8 +213,8 @@ See Adobe's [CEP panel menu contract](https://github.com/Adobe-CEP/CEP-Resources
 
 ```text
 dcc-mcp-aftereffects verify --dcc-path "<absolute After Effects path>" --python "<adapter python>" --json
-dcc-mcp-cli wait-ready --dcc-type aftereffects --require host_execution_bridge --require main_thread_executor
-dcc-mcp-cli search --query "After Effects project ping" --dcc-type aftereffects
+dccmcp wait-ready --dcc-type aftereffects --require host_execution_bridge --require main_thread_executor
+dccmcp search --query "After Effects project ping" --dcc-type aftereffects
 ```
 
 Verification validates the complete typed file/directory/link receipt closure,
@@ -274,4 +283,4 @@ broker's public-safe rejection reason (numeric `code`, `message`, and
 capability, and readiness remains fail-closed.
 
 For shared runtime diagnosis, keep the redacted failure report and run
-`dcc-mcp-cli doctor` and `dcc-mcp-cli list`.
+`dccmcp doctor` and `dccmcp list`.
