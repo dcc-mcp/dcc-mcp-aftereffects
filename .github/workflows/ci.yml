@@ -23,7 +23,7 @@ jobs:
           python-version: "3.12"
       - name: Install floor dependencies
         if: ${{ matrix.lane == 'floor' }}
-        run: python -m pip install -e ".[dev]" "dcc-mcp-core==0.20.14"
+        run: python -m pip install -e ".[dev]" "dcc-mcp-core==0.22.2"
       - name: Install latest compatible dependencies
         if: ${{ matrix.lane == 'latest' }}
         run: python -m pip install --upgrade --upgrade-strategy eager -e ".[dev]"

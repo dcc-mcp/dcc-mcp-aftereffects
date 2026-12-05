@@ -33,7 +33,7 @@ from .install_models import InstallRequest, ResolvedInstall
 
 MIN_HOST_VERSION = Version("24.0")
 MIN_PYTHON_VERSION = Version("3.9")
-MIN_CORE_VERSION = Version("0.20.14")
+MIN_CORE_VERSION = Version("0.22.2")
 MIN_ADOBEPY_VERSION = Version("0.12.0")
 _MAX_VERSION_LENGTH = 39
 _FINAL_VERSION = re.compile(
