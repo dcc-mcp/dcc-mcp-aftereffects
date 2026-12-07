@@ -50,6 +50,15 @@ _MAX_PYTHON_MODULE_BYTES = 32 * 1024 * 1024
 _MAX_DISTRIBUTION_METADATA_BYTES = 16 * 1024 * 1024
 _MAX_DISTRIBUTION_METADATA_FILES = 256
 _PUBLISHED_ADOBEPY_RELEASES: dict[tuple[str, str], dict[str, str]] = {
+    ("0.12.0", "windows-x64"): {
+        "cli_sha256": "5ab96c36a913bd39a30af5d77ee3af17e5e080a50d1a27823be97a4eee67bf0d",
+        "cli_bytes": "4945920",
+        "manifest_sha256": "9a19ef5517e570070f20d95d876dd68c5cc6f0073c04a0855e2b7f095060713a",
+        "manifest_bytes": "815",
+        "archive_sha256": "b7c4923b474f01447f6f05666a8bd48c0beb4e0b7409b2842e1b506d1f12b48a",
+        "release_tag": "adobepy-v0.12.0",
+        "asset": "adobepy-0.12.0-windows-x64.zip",
+    },
     ("0.14.2", "windows-x64"): {
         "cli_sha256": "2dcfc30f77bb2270da63ce4c5ea85af92b3fe11fdd4c0ed5d1fbc63d7acd648c",
         "cli_bytes": "4959232",
@@ -58,8 +67,16 @@ _PUBLISHED_ADOBEPY_RELEASES: dict[tuple[str, str], dict[str, str]] = {
         "archive_sha256": "13c2b419c4daaff4b62f4db51b9445d64082f62edc5dce99d21c11743211a3ca",
         "release_tag": "adobepy-v0.14.2",
         "asset": "adobepy-0.14.2-windows-x64.zip",
-    }
+    },
 }
+
+
+def published_adobepy_release(version: Any, runtime: Any) -> dict[str, str] | None:
+    """Return the audited release pins for a published adobepy CLI bundle."""
+    if not isinstance(version, str) or not isinstance(runtime, str):
+        return None
+    release = _PUBLISHED_ADOBEPY_RELEASES.get((version, runtime))
+    return dict(release) if release is not None else None
 
 
 class PreflightError(RuntimeError):
@@ -660,6 +677,30 @@ def default_state_dir(
     if active_platform == "darwin":
         return active_home / "Library" / "Application Support" / "dcc-mcp" / "aftereffects"
     return active_home / ".local" / "state" / "dcc-mcp" / "aftereffects"
+
+
+def runtime_receipt_paths(*, environ: Mapping[str, str] | None = None) -> tuple[Path, Path]:
+    """Resolve the receipt and extension roots the installer actually writes.
+
+    The installer accepts ``DCC_MCP_AFTEREFFECTS_EXTENSION_DIR`` as an override,
+    but the default extension resolver does not. A readiness check that ignores
+    the override inspects the wrong receipt and can report a foreign CEP session
+    as ready. Mirror the installer's resolution and fail closed when the CEP
+    profile cannot be resolved on this platform instead of treating that as an
+    absent receipt.
+    """
+    active_env = os.environ if environ is None else environ
+    extension_override = active_env.get("DCC_MCP_AFTEREFFECTS_EXTENSION_DIR")
+    extension_path = (
+        Path(extension_override).expanduser()
+        if extension_override
+        else default_extension_path(environ=active_env)
+    )
+    state_dir = default_state_dir(environ=active_env)
+    return (
+        Path(os.path.abspath(extension_path)),
+        Path(os.path.abspath(state_dir / "receipts" / "aftereffects.json")),
+    )
 
 
 def _host_candidates(platform: str, environ: Mapping[str, str]) -> list[Path]:
@@ -1874,8 +1915,10 @@ __all__ = [
     "default_state_dir",
     "host_process_executable",
     "inspect_python_distributions",
+    "published_adobepy_release",
     "recapture_host_attestation",
     "recapture_python_modules",
     "reattest_bridge_cli",
+    "runtime_receipt_paths",
     "resolve_install",
 ]

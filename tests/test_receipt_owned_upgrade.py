@@ -11,6 +11,7 @@ from test_install_lifecycle import BridgeRunner, healthy_dependencies, resolved_
 
 from dcc_mcp_aftereffects.config import AfterEffectsConfig
 from dcc_mcp_aftereffects.install_contract import EXIT_OK, EXIT_VERIFY
+from dcc_mcp_aftereffects.install_discovery import published_adobepy_release
 from dcc_mcp_aftereffects.install_models import InstallRequest
 from dcc_mcp_aftereffects.install_service import run_lifecycle
 from dcc_mcp_aftereffects.install_verification import (
@@ -31,7 +32,9 @@ def _write_receipt(path: Path, receipt: dict) -> None:
 
 
 def _legacy_bridge_identity(tmp_path: Path) -> dict:
-    """A structurally valid 0.12 official CLI attestation from an older receipt."""
+    """A verified official 0.12 CLI attestation from an older receipt."""
+    release = published_adobepy_release("0.12.0", "windows-x64")
+    assert release is not None
     cli = tmp_path / "adobepy-0.12.0-windows-x64" / "bin" / "adobepy.exe"
     cli.parent.mkdir(parents=True)
     cli.write_bytes(b"legacy-cli")
@@ -52,14 +55,20 @@ def _legacy_bridge_identity(tmp_path: Path) -> dict:
         "executable": str(cli),
         "version": "0.12.0",
         "runtime": "windows-x64",
-        "bytes": len(cli.read_bytes()),
-        "sha256": hashlib.sha256(cli.read_bytes()).hexdigest(),
+        "bytes": int(release["cli_bytes"]),
+        "sha256": release["cli_sha256"],
         "physical": dict(physical),
         "manifest_path": str(manifest),
-        "manifest_bytes": len(manifest.read_bytes()),
-        "manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest(),
+        "manifest_bytes": int(release["manifest_bytes"]),
+        "manifest_sha256": release["manifest_sha256"],
         "manifest_physical": dict(physical),
         "provenance": "official_checksum_release",
+        "source": {
+            "repository": "https://github.com/dcc-mcp/adobepy",
+            "release_tag": release["release_tag"],
+            "asset": release["asset"],
+            "archive_sha256": release["archive_sha256"],
+        },
     }
 
 
@@ -105,6 +114,27 @@ def test_legacy_receipt_with_forged_bridge_identity_is_partial(tmp_path: Path) -
     assert install_exit == EXIT_OK
     receipt = _read_receipt(resolved.receipt_path)
     receipt["bridge_identity"] = {"version": "0.12.0"}
+    _write_receipt(resolved.receipt_path, receipt)
+
+    state, _ = installation_state(resolved)
+    assert state == "partial"
+
+
+def test_legacy_receipt_with_unverified_digests_is_partial(tmp_path: Path) -> None:
+    """A self-consistent but self-forged 0.12 snapshot must not migrate."""
+    resolved = resolved_install(tmp_path)
+    _, install_exit = run_lifecycle(
+        InstallRequest("install", as_json=True, yes=True),
+        resolved=resolved,
+        dependencies=healthy_dependencies(BridgeRunner()),
+    )
+    assert install_exit == EXIT_OK
+    receipt = _read_receipt(resolved.receipt_path)
+    forged = _legacy_bridge_identity(tmp_path)
+    forged["sha256"] = hashlib.sha256(b"forged-cli").hexdigest()
+    forged["bytes"] = len(b"forged-cli")
+    receipt["bridge"] = dict(forged)
+    receipt["bridge_identity"] = dict(forged)
     _write_receipt(resolved.receipt_path, receipt)
 
     state, _ = installation_state(resolved)
@@ -187,11 +217,27 @@ def test_server_readiness_uses_receipt_binding_without_weakening_cep(tmp_path: P
     )
     assert receipt_binding_matches_status(binding, foreign) is False
 
+    def process_probe(pid: int) -> dict:
+        if pid == matching.identity["host_pid"]:
+            return {
+                "ok": True,
+                "executable": str(resolved.host_path),
+                "process_start_identity": matching.identity["process_start_identity"],
+            }
+        if pid == matching.identity["broker"]["pid"]:
+            return {
+                "ok": True,
+                "executable": str(resolved.adobepy_cli),
+                "process_start_identity": matching.identity["broker"]["process_start_identity"],
+            }
+        return {"ok": False}
+
     server = AfterEffectsMcpServer(
         gateway_port=0,
         config=AfterEffectsConfig(),
         receipt_binding_provider=lambda: binding,
         readiness_probe=lambda **_kwargs: matching,
+        process_probe=process_probe,
     )
     assert server._sample_bridge().ready is True
     assert server._readiness.probe.report()["dcc"] is True
@@ -201,6 +247,7 @@ def test_server_readiness_uses_receipt_binding_without_weakening_cep(tmp_path: P
         config=AfterEffectsConfig(),
         receipt_binding_provider=lambda: binding,
         readiness_probe=lambda **_kwargs: foreign,
+        process_probe=process_probe,
     )
     assert server._sample_bridge().ready is False
     assert server._readiness.probe.report()["dcc"] is False
@@ -227,3 +274,125 @@ def test_server_fails_closed_when_receipt_artifact_is_invalid(monkeypatch, tmp_p
     status = server._sample_bridge()
     assert status.ready is False
     assert server._readiness.probe.report()["dcc"] is False
+
+
+def _readiness_with_process_probe(resolved, *, broker_executable=None, host_start=None):
+    """Build a matching ready session plus its independent process observer."""
+    status = _ready_status(resolved)
+    broker_exe = str(broker_executable or resolved.adobepy_cli)
+    status.identity["broker"]["executable"] = broker_exe
+
+    def process_probe(pid: int) -> dict:
+        if pid == status.identity["host_pid"]:
+            return {
+                "ok": True,
+                "executable": str(resolved.host_path),
+                "process_start_identity": host_start or status.identity["process_start_identity"],
+            }
+        if pid == status.identity["broker"]["pid"]:
+            return {
+                "ok": True,
+                "executable": broker_exe,
+                "process_start_identity": status.identity["broker"]["process_start_identity"],
+            }
+        return {"ok": False}
+
+    return status, process_probe
+
+
+def test_server_rejects_stale_process_identity(tmp_path: Path) -> None:
+    """A ready RPC whose PID identity cannot be independently observed must stay red."""
+    resolved = resolved_install(tmp_path)
+    _, install_exit = run_lifecycle(
+        InstallRequest("install", as_json=True, yes=True),
+        resolved=resolved,
+        dependencies=healthy_dependencies(BridgeRunner()),
+    )
+    assert install_exit == EXIT_OK
+    binding = receipt_runtime_binding(resolved.extension_path, resolved.receipt_path)
+    assert binding is not None
+
+    # The probe reports the old start token but the independent observer sees a new one.
+    _, failing_probe = _readiness_with_process_probe(resolved, host_start="host-restarted")
+    failing_status, _ = _readiness_with_process_probe(resolved)
+    failing_status.identity["process_start_identity"] = "host-old-token"
+
+    server = AfterEffectsMcpServer(
+        gateway_port=0,
+        config=AfterEffectsConfig(),
+        receipt_binding_provider=lambda: binding,
+        readiness_probe=lambda **_kwargs: failing_status,
+        process_probe=failing_probe,
+    )
+    assert server._sample_bridge().ready is False
+    assert server._readiness.probe.report()["dcc"] is False
+
+
+def test_server_rejects_foreign_broker_executable(tmp_path: Path) -> None:
+    """A broker executable differing from the receipted CLI must stay red."""
+    resolved = resolved_install(tmp_path)
+    _, install_exit = run_lifecycle(
+        InstallRequest("install", as_json=True, yes=True),
+        resolved=resolved,
+        dependencies=healthy_dependencies(BridgeRunner()),
+    )
+    assert install_exit == EXIT_OK
+    binding = receipt_runtime_binding(resolved.extension_path, resolved.receipt_path)
+    assert binding is not None
+
+    foreign_cli = tmp_path / "foreign" / "bin" / "adobepy.exe"
+    foreign_cli.parent.mkdir(parents=True)
+    foreign_cli.write_bytes(b"foreign")
+    status, process_probe = _readiness_with_process_probe(resolved, broker_executable=foreign_cli)
+
+    server = AfterEffectsMcpServer(
+        gateway_port=0,
+        config=AfterEffectsConfig(),
+        receipt_binding_provider=lambda: binding,
+        readiness_probe=lambda **_kwargs: status,
+        process_probe=process_probe,
+    )
+    assert server._sample_bridge().ready is False
+    assert server._readiness.probe.report()["dcc"] is False
+
+
+def test_server_honours_extension_override_and_fails_closed_on_resolution_error(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """Readiness must use the installer's extension override and stay red on path errors."""
+    state_dir = tmp_path / "state"
+    extension = tmp_path / "custom-CEP" / "extensions" / "dcc-mcp-aftereffects"
+    receipt = state_dir / "receipts" / "aftereffects.json"
+    receipt.parent.mkdir(parents=True)
+    monkeypatch.setenv("DCC_MCP_AFTEREFFECTS_STATE_DIR", str(state_dir))
+    monkeypatch.setenv("DCC_MCP_AFTEREFFECTS_EXTENSION_DIR", str(extension))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
+
+    # The receipt artifact exists but is invalid; the installer resolved the custom
+    # extension path. A fresh-profile fallback would incorrectly restore readiness.
+    receipt.write_text("{not json", encoding="utf-8")
+    server = AfterEffectsMcpServer(
+        gateway_port=0,
+        config=AfterEffectsConfig(),
+        readiness_probe=lambda **_kwargs: AfterEffectsStatus(
+            True, version="24.6", target="default"
+        ),
+    )
+    assert server._sample_bridge().ready is False
+
+    # When the CEP profile cannot be resolved at all (e.g. Linux without APPDATA),
+    # readiness must still stay red rather than treating it as a fresh profile.
+    monkeypatch.delenv("APPDATA", raising=False)
+    monkeypatch.delenv("DCC_MCP_AFTEREFFECTS_EXTENSION_DIR", raising=False)
+    monkeypatch.setattr(
+        "dcc_mcp_aftereffects.server.runtime_receipt_paths",
+        lambda: (_ for _ in ()).throw(RuntimeError("unsupported platform")),
+    )
+    server = AfterEffectsMcpServer(
+        gateway_port=0,
+        config=AfterEffectsConfig(),
+        readiness_probe=lambda **_kwargs: AfterEffectsStatus(
+            True, version="24.6", target="default"
+        ),
+    )
+    assert server._sample_bridge().ready is False

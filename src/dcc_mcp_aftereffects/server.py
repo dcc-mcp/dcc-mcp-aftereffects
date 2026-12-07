@@ -16,11 +16,15 @@ from .__version__ import __version__
 from .capabilities import aftereffects_capabilities
 from .config import AfterEffectsConfig
 from .context import collect_context
-from .install_discovery import default_extension_path, default_state_dir
+from .install_discovery import (
+    default_state_dir,
+    runtime_receipt_paths,
+)
 from .install_io import capture_bootstrap_errors
 from .install_verification import (
+    observe_process_identity,
     receipt_artifact_present,
-    receipt_binding_matches_status,
+    receipt_bound_runtime_identity_valid,
     receipt_runtime_binding,
 )
 from .runtime import AfterEffectsStatus, probe_aftereffects
@@ -43,12 +47,14 @@ class AfterEffectsMcpServer(DccServerBase):
         broker_factory: Callable[..., BrokerHandle] = ensure_broker,
         readiness_probe: Callable[..., AfterEffectsStatus] = probe_aftereffects,
         receipt_binding_provider: Callable[[], dict[str, Any] | None] | None = None,
+        process_probe: Callable[[int], dict[str, Any]] = observe_process_identity,
     ) -> None:
         self.adapter_config = config or AfterEffectsConfig.from_env()
         self.broker: BrokerHandle | None = None
         self._broker_factory = broker_factory
         self._readiness_probe = readiness_probe
         self._receipt_binding_provider = receipt_binding_provider
+        self._process_probe = process_probe
         self._bridge_status = AfterEffectsStatus(False, "bridge has not been checked")
         self._watch_stop = threading.Event()
         self._watch_thread: threading.Thread | None = None
@@ -87,12 +93,14 @@ class AfterEffectsMcpServer(DccServerBase):
             binding = self._receipt_binding_provider()
             return binding, binding is not None
         try:
-            extension_path = default_extension_path()
-            receipt_path = default_state_dir() / "receipts" / "aftereffects.json"
+            extension_path, receipt_path = runtime_receipt_paths()
             binding = receipt_runtime_binding(extension_path, receipt_path)
             return binding, receipt_artifact_present(receipt_path)
         except Exception:  # noqa: BLE001 - readiness must stay queryable on profile errors
-            return None, False
+            # The CEP profile could not be resolved (or the receipt is unreadable).
+            # Treat this as an invalid receipt artifact instead of a fresh profile:
+            # a ready RPC must never restore readiness without a verified receipt.
+            return None, True
 
     def _sample_bridge(self) -> AfterEffectsStatus:
         broker_url, token = self._active_connection()
@@ -106,7 +114,9 @@ class AfterEffectsMcpServer(DccServerBase):
         if binding is None:
             receipt_bound = not artifact_present
         else:
-            receipt_bound = receipt_binding_matches_status(binding, status)
+            receipt_bound = receipt_bound_runtime_identity_valid(
+                binding, status, self._process_probe
+            )
         ready = status.ready and receipt_bound
         effective = (
             status

@@ -20,6 +20,9 @@ def test_server_uses_host_rpc_for_readiness_and_owned_broker_lifecycle():
         config=AfterEffectsConfig(timeout=1.0, poll_interval=60.0),
         broker_factory=broker_factory,
         readiness_probe=readiness_probe,
+        # Explicit fresh profile: no adapter-owned receipt exists. This keeps the
+        # test independent of the host CEP path resolution on each CI platform.
+        receipt_binding_provider=lambda: None,
     )
 
     with mock.patch("dcc_mcp_aftereffects.server.DccServerBase.start", return_value=object()):

@@ -8,7 +8,11 @@ from urllib.parse import urlparse
 
 from .__version__ import __version__
 from .install_contract import SCHEMA_VERSION, runtime_core_version
-from .install_discovery import _PUBLISHED_ADOBEPY_RELEASES, PreflightError
+from .install_discovery import (
+    _PUBLISHED_ADOBEPY_RELEASES,
+    MIN_ADOBEPY_VERSION,
+    PreflightError,
+)
 from .install_models import InstallRequest, ResolvedInstall
 
 
@@ -67,15 +71,16 @@ def launch_host_command(resolved: ResolvedInstall) -> list[str]:
 
 
 def _windows_adobepy_release() -> tuple[str, dict[str, str]]:
-    """Return the single pinned Windows adobepy release from the shared pin map."""
-    versions = [
-        (version, pin)
-        for (version, runtime), pin in _PUBLISHED_ADOBEPY_RELEASES.items()
-        if runtime == "windows-x64"
-    ]
-    if len(versions) != 1:
-        raise RuntimeError("expected exactly one pinned Windows adobepy release")
-    return versions[0]
+    """Return the current supported Windows adobepy release from the shared pin map.
+
+    Older releases stay pinned so their receipts can be verified for migration,
+    but recovery/acquisition must always point at the minimum supported version.
+    """
+    supported = str(MIN_ADOBEPY_VERSION)
+    pin = _PUBLISHED_ADOBEPY_RELEASES.get((supported, "windows-x64"))
+    if pin is None:
+        raise RuntimeError("supported Windows adobepy release is not pinned")
+    return supported, pin
 
 
 def _acquire_adobepy_steps(request: InstallRequest, reason: str) -> list[dict[str, Any]]:

@@ -19,6 +19,7 @@ from .install_discovery import (
     _version_key,
     host_process_executable,
     inspect_python_distributions,
+    published_adobepy_release,
     recapture_host_attestation,
     recapture_python_modules,
 )
@@ -296,13 +297,7 @@ def receipt_bridge_identity(receipt: Mapping[str, Any]) -> dict[str, Any] | None
 
 
 def _receipt_bridge_identity_is_valid(identity: Mapping[str, Any]) -> bool:
-    """Validate a receipt's own trusted CLI snapshot without consulting this run's CLI.
-
-    A receipt records the exact official release that performed the install. That
-    snapshot must be internally consistent and carry an official provenance so a
-    later upgrade can validate the prior install even when a different adobepy
-    release is selected for staging.
-    """
+    """Validate the bounded, adapter-owned structure of a receipt's CLI snapshot."""
     if identity.get("provenance") != "official_checksum_release":
         return False
     string_fields = (
@@ -346,6 +341,46 @@ def _receipt_bridge_identity_is_valid(identity: Mapping[str, Any]) -> bool:
     )
 
 
+def _legacy_receipt_bridge_identity_is_verified(identity: Mapping[str, Any]) -> bool:
+    """Prove a stale receipt came from a real official release before migration.
+
+    A receipt written by an older CLI cannot be re-attested against the CLI now
+    selected for staging, because that binary is no longer present. Structural
+    validity is not proof: a forged receipt can carry a self-consistent digest of
+    an attacker-controlled file. The CLI/manifest digests, byte counts and release
+    source must match a release pinned in the adapter's audited trust store.
+    """
+    release = published_adobepy_release(identity.get("version"), identity.get("runtime"))
+    if release is None:
+        return False
+    try:
+        expected_cli_bytes = int(release["cli_bytes"])
+        expected_manifest_bytes = int(release["manifest_bytes"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    source = identity.get("source")
+    return bool(
+        isinstance(source, Mapping)
+        and source.get("release_tag") == release["release_tag"]
+        and source.get("asset") == release["asset"]
+        and source.get("archive_sha256") == release["archive_sha256"]
+        and identity.get("sha256") == release["cli_sha256"]
+        and identity.get("bytes") == expected_cli_bytes
+        and identity.get("manifest_sha256") == release["manifest_sha256"]
+        and identity.get("manifest_bytes") == expected_manifest_bytes
+    )
+
+
+def _receipt_bridge_is_legacy(receipt_bridge: Mapping[str, Any], resolved: ResolvedInstall) -> bool:
+    """Whether a receipt records a different CLI release than this run selected."""
+    selected_version = resolved.bridge_identity.get("version") if resolved.bridge_identity else None
+    return (
+        isinstance(selected_version, str)
+        and isinstance(receipt_bridge.get("version"), str)
+        and receipt_bridge["version"] != selected_version
+    )
+
+
 def installation_state(
     resolved: ResolvedInstall,
     receipt_override: Mapping[str, Any] | None = None,
@@ -377,6 +412,10 @@ def installation_state(
         or receipt.get("extension_path") != str(resolved.extension_path)
         or not receipt_bridge
         or not _receipt_bridge_identity_is_valid(receipt_bridge)
+        or (
+            _receipt_bridge_is_legacy(receipt_bridge, resolved)
+            and not _legacy_receipt_bridge_identity_is_verified(receipt_bridge)
+        )
     ):
         return "partial", receipt
     if (
@@ -798,12 +837,73 @@ def receipt_binding_matches_status(binding: Mapping[str, Any], status: AfterEffe
         return False
 
 
+def receipt_bound_runtime_identity_valid(
+    binding: Mapping[str, Any],
+    status: AfterEffectsStatus,
+    process_probe: Callable[[int], dict[str, Any]],
+) -> bool:
+    """Validate a ready CEP session against the receipt with independent process checks.
+
+    ``receipt_binding_matches_status`` establishes that the reported fields are
+    internally consistent with the receipt. A compromised broker (or a stale PID)
+    can still forge those fields, so readiness additionally requires independently
+    observed PID, process-start identity and exact broker executable for both the
+    host and broker processes. All untrusted attestation access failures close the
+    result to ``False`` rather than restoring readiness.
+    """
+    if not receipt_binding_matches_status(binding, status):
+        return False
+    try:
+        identity = status.identity
+        assert isinstance(identity, Mapping)
+        broker = identity["broker"]
+        assert isinstance(broker, Mapping)
+        host_pid = int(identity["host_pid"])
+        broker_pid = int(broker["pid"])
+        host_start = identity["process_start_identity"]
+        broker_start = broker["process_start_identity"]
+        expected_host = host_process_executable(Path(str(binding["host_path"])))
+        expected_broker = str(binding["bridge"]["executable"])
+        if (
+            host_pid <= 0
+            or host_pid > 2_147_483_647
+            or broker_pid <= 0
+            or broker_pid > 2_147_483_647
+            or not _bounded_text(host_start, 4_096)
+            or not _bounded_text(broker_start, 4_096)
+            # The broker path must be the exact CLI recorded at install time.
+            or not _same_path(broker.get("executable"), expected_broker)
+        ):
+            return False
+        host_before = process_probe(host_pid)
+        host_after = process_probe(host_pid)
+        broker_before = process_probe(broker_pid)
+        broker_after = process_probe(broker_pid)
+        return bool(
+            all(
+                isinstance(observed, Mapping)
+                for observed in (host_before, host_after, broker_before, broker_after)
+            )
+            and host_before.get("ok") is True
+            and host_before == host_after
+            and _same_path(host_before.get("executable"), expected_host)
+            and host_before.get("process_start_identity") == host_start
+            and broker_before.get("ok") is True
+            and broker_before == broker_after
+            and _same_path(broker_before.get("executable"), expected_broker)
+            and broker_before.get("process_start_identity") == broker_start
+        )
+    except BaseException:
+        return False
+
+
 __all__ = [
     "LifecycleDependencies",
     "installation_state",
     "receipt_artifact_present",
     "receipt_binding_matches_status",
     "receipt_bridge_identity",
+    "receipt_bound_runtime_identity_valid",
     "receipt_runtime_binding",
     "recapture_resolved_host",
     "recapture_resolved_python",
