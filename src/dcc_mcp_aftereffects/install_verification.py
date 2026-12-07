@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -280,6 +281,71 @@ def recapture_resolved_python(
         return None
 
 
+def receipt_bridge_identity(receipt: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Return the adapter-owned CLI identity recorded when the receipt was written.
+
+    Older receipts only carry the generic ``bridge`` field; prefer the explicit
+    ``bridge_identity`` snapshot so the receipt can be validated independently of
+    whichever CLI is currently selected for staging an upgrade.
+    """
+    for key in ("bridge_identity", "bridge"):
+        value = receipt.get(key)
+        if isinstance(value, dict) and value:
+            return dict(value)
+    return None
+
+
+def _receipt_bridge_identity_is_valid(identity: Mapping[str, Any]) -> bool:
+    """Validate a receipt's own trusted CLI snapshot without consulting this run's CLI.
+
+    A receipt records the exact official release that performed the install. That
+    snapshot must be internally consistent and carry an official provenance so a
+    later upgrade can validate the prior install even when a different adobepy
+    release is selected for staging.
+    """
+    if identity.get("provenance") != "official_checksum_release":
+        return False
+    string_fields = (
+        "executable",
+        "version",
+        "runtime",
+        "sha256",
+        "manifest_path",
+        "manifest_sha256",
+    )
+    if any(not _bounded_text(identity.get(key), 4_096) for key in string_fields):
+        return False
+    if (
+        re.fullmatch(r"[0-9a-f]{64}", identity["sha256"]) is None
+        or re.fullmatch(r"[0-9a-f]{64}", identity["manifest_sha256"]) is None
+    ):
+        return False
+    for key in ("bytes", "manifest_bytes"):
+        value = identity.get(key)
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            return False
+    physical = identity.get("physical")
+    manifest_physical = identity.get("manifest_physical")
+    expected_physical = {
+        "device",
+        "inode",
+        "mode",
+        "links",
+        "modified_ns",
+        "changed_ns",
+    }
+    return bool(
+        isinstance(physical, Mapping)
+        and isinstance(manifest_physical, Mapping)
+        and set(physical) == expected_physical
+        and set(manifest_physical) == expected_physical
+        and all(
+            isinstance(value, int) and not isinstance(value, bool)
+            for value in (*physical.values(), *manifest_physical.values())
+        )
+    )
+
+
 def installation_state(
     resolved: ResolvedInstall,
     receipt_override: Mapping[str, Any] | None = None,
@@ -304,10 +370,13 @@ def installation_state(
             return "partial", receipt
         if stat.S_ISLNK(receipt_details.st_mode) or int(receipt_details.st_nlink) != 1:
             return "partial", receipt
+    receipt_bridge = receipt_bridge_identity(receipt)
     if (
         receipt.get("schema_version") != SCHEMA_VERSION
         or receipt.get("dcc_type") != "aftereffects"
         or receipt.get("extension_path") != str(resolved.extension_path)
+        or not receipt_bridge
+        or not _receipt_bridge_identity_is_valid(receipt_bridge)
     ):
         return "partial", receipt
     if (
@@ -320,10 +389,6 @@ def installation_state(
         or receipt.get("python_version") != resolved.python_version
         or receipt.get("target") != resolved.target
         or receipt.get("broker_url") != resolved.broker_url
-        or (
-            bool(resolved.bridge_identity)
-            and receipt.get("bridge") != dict(resolved.bridge_identity)
-        )
         or not receipt_files_match(receipt, resolved.extension_path)
     ):
         return "partial", receipt
@@ -641,9 +706,105 @@ def verify_install(
     )
 
 
+def receipt_runtime_binding(
+    extension_path: Path,
+    receipt_path: Path,
+    *,
+    read: Callable[[Path], dict[str, Any] | None] = read_receipt,
+) -> dict[str, Any] | None:
+    """Read the trusted receipt binding used to validate a ready CEP session.
+
+    The server runs in a separate process from the installer and cannot rely on the
+    CLI selected for a new staging operation. Return the exact host path, broker
+    origin, target and CLI version recorded at install time so readiness is checked
+    against the same identity install verification used. Fail closed (``None``) when
+    the receipt is missing, partial or not adapter-owned.
+    """
+    receipt = read(receipt_path)
+    if receipt is None:
+        return None
+    try:
+        if (
+            receipt.get("schema_version") != SCHEMA_VERSION
+            or receipt.get("receipt_version") != 1
+            or receipt.get("dcc_type") != "aftereffects"
+            or receipt.get("extension_path") != str(extension_path)
+            or not receipt_files_match(receipt, extension_path)
+        ):
+            return None
+        bridge = receipt_bridge_identity(receipt)
+        if bridge is None or not _receipt_bridge_identity_is_valid(bridge):
+            return None
+        host_path = str(receipt["host_path"])
+        host_version = str(receipt["host_version"])
+        target = str(receipt.get("target", "default"))
+        broker_url = receipt.get("broker_url")
+        cli_version = str(bridge["version"])
+        if not _bounded_text(host_path, 4_096) or not _bounded_text(host_version, 256):
+            return None
+        if not _bounded_text(target, 128) or not _bounded_text(cli_version, 256):
+            return None
+        if broker_url is not None and not _bounded_text(str(broker_url), 4_096):
+            return None
+    except (KeyError, TypeError, ValueError):
+        return None
+    return {
+        "extension_path": Path(str(receipt["extension_path"])),
+        "host_path": Path(host_path),
+        "host_version": host_version,
+        "target": target,
+        "broker_url": broker_url,
+        "bridge": bridge,
+    }
+
+
+def receipt_artifact_present(
+    receipt_path: Path,
+    *,
+    read: Callable[[Path], dict[str, Any] | None] = read_receipt,
+) -> bool:
+    """Whether a receipt artifact exists, regardless of whether it is valid."""
+    return read(receipt_path) is not None or receipt_path.exists() or receipt_path.is_symlink()
+
+
+def receipt_binding_matches_status(binding: Mapping[str, Any], status: AfterEffectsStatus) -> bool:
+    """Check a ready status against the receipt's trusted host and bridge binding.
+
+    This is a narrower, receipt-bound form of the install-time CEP validation. It
+    does not weaken that validation: all attested fields must still be present and
+    exact, and the broker version must equal the version written to the receipt.
+    """
+    if not status.ready or not isinstance(status.identity, Mapping):
+        return False
+    identity = status.identity
+    broker = identity.get("broker")
+    if not isinstance(broker, Mapping):
+        return False
+    expected_host = host_process_executable(Path(str(binding["host_path"])))
+    try:
+        return bool(
+            identity.get("host") == "after-effects"
+            and identity.get("bridge_kind") == "cep"
+            and identity.get("target") == binding["target"]
+            and identity.get("host_version") == binding["host_version"]
+            and status.target == binding["target"]
+            and status.version == binding["host_version"]
+            and _same_path(identity.get("process_executable"), expected_host)
+            and _same_path(identity.get("plugin_root"), binding["extension_path"])
+            and broker.get("version") == binding["bridge"]["version"]
+            and _bounded_text(str(broker.get("executable")), 4_096)
+        )
+    except (KeyError, TypeError, ValueError, OSError):
+        return False
+
+
 __all__ = [
     "LifecycleDependencies",
     "installation_state",
+    "receipt_artifact_present",
+    "receipt_binding_matches_status",
+    "receipt_bridge_identity",
+    "receipt_runtime_binding",
     "recapture_resolved_host",
     "recapture_resolved_python",
     "verify_install",
