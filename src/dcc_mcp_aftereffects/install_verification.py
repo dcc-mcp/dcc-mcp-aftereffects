@@ -396,6 +396,26 @@ def _receipt_bridge_is_legacy(receipt_bridge: Mapping[str, Any], resolved: Resol
     )
 
 
+def _same_version_receipt_bridge_matches_selected(
+    receipt_bridge: Mapping[str, Any], resolved: ResolvedInstall
+) -> bool:
+    """A same-version receipt must carry the selected CLI's exact digest evidence.
+
+    The legacy migration exception tolerates a different version only when the
+    older identity is pinned to an official release. A receipt that claims the
+    same version as the selected CLI cannot use that exception: otherwise an
+    edited receipt or a different build with the same version string would be
+    accepted as adapter-owned. All four digest/size fields must match here.
+    """
+    selected = resolved.bridge_identity
+    if not selected:
+        return False
+    return all(
+        receipt_bridge.get(key) == selected.get(key)
+        for key in ("sha256", "bytes", "manifest_sha256", "manifest_bytes")
+    )
+
+
 def installation_state(
     resolved: ResolvedInstall,
     receipt_override: Mapping[str, Any] | None = None,
@@ -425,6 +445,10 @@ def installation_state(
         or (
             _receipt_bridge_is_legacy(receipt_bridge, resolved)
             and not _legacy_receipt_bridge_identity_is_verified(receipt_bridge)
+        )
+        or (
+            not _receipt_bridge_is_legacy(receipt_bridge, resolved)
+            and not _same_version_receipt_bridge_matches_selected(receipt_bridge, resolved)
         )
     ):
         return "partial", receipt

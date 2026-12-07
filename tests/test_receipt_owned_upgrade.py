@@ -143,6 +143,38 @@ def test_legacy_receipt_with_unverified_digests_is_partial(tmp_path: Path) -> No
     assert state == "partial"
 
 
+@pytest.mark.parametrize(
+    "tampered",
+    ["sha256", "bytes", "manifest_sha256", "manifest_bytes"],
+)
+def test_same_version_receipt_must_match_selected_cli_digests(
+    tmp_path: Path, tampered: str
+) -> None:
+    """The legacy-version exception must not relax same-version ownership evidence."""
+    resolved = resolved_install(tmp_path)
+    _, install_exit = run_lifecycle(
+        InstallRequest("install", as_json=True, yes=True),
+        resolved=resolved,
+        dependencies=healthy_dependencies(BridgeRunner()),
+    )
+    assert install_exit == EXIT_OK
+    receipt = _read_receipt(resolved.receipt_path)
+    assert installation_state(resolved)[0] == "installed"
+
+    # Change only one digest/size field while keeping the same version string.
+    receipt["bridge_identity"][tampered] = "changed"
+    receipt["bridge"][tampered] = "changed"
+    _write_receipt(resolved.receipt_path, receipt)
+
+    assert installation_state(resolved)[0] == "partial"
+    status_report, _ = run_lifecycle(
+        InstallRequest("status", as_json=True),
+        resolved=resolved,
+        dependencies=healthy_dependencies(BridgeRunner()),
+    )
+    assert status_report["installation_state"] == "partial"
+
+
 def test_legacy_receipt_upgrade_rollback_preserves_old_receipt(tmp_path: Path) -> None:
     resolved = resolved_install(tmp_path)
     _, install_exit = run_lifecycle(
