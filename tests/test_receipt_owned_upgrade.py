@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
 from test_install_lifecycle import BridgeRunner, healthy_dependencies, resolved_install
 
 from dcc_mcp_aftereffects.config import AfterEffectsConfig
@@ -186,6 +188,47 @@ def test_runtime_binding_requires_adapter_owned_receipt(tmp_path: Path) -> None:
     assert binding["host_path"] == resolved.host_path
     assert binding["target"] == resolved.target
     assert binding["bridge"]["version"] == "0.14.2"
+
+
+def _installed_receipt_bytes(tmp_path: Path) -> tuple[object, bytes]:
+    resolved = resolved_install(tmp_path)
+    _, install_exit = run_lifecycle(
+        InstallRequest("install", as_json=True, yes=True),
+        resolved=resolved,
+        dependencies=healthy_dependencies(BridgeRunner()),
+    )
+    assert install_exit == EXIT_OK
+    return resolved, resolved.receipt_path.read_bytes()
+
+
+def test_receipt_ownership_is_shared_between_install_and_runtime(tmp_path: Path) -> None:
+    """Ordinary and hard-linked receipts are judged identically by both layers."""
+    resolved, original = _installed_receipt_bytes(tmp_path)
+
+    # Ordinary single-link receipt: both layers accept it.
+    assert installation_state(resolved)[0] == "installed"
+    assert receipt_runtime_binding(resolved.extension_path, resolved.receipt_path) is not None
+
+    # Hard-linked receipt: both layers reject the extra link, on every platform.
+    resolved.receipt_path.unlink()
+    source = tmp_path / "receipt-hardlink-source.json"
+    source.write_bytes(original)
+    os.link(source, resolved.receipt_path)
+    assert installation_state(resolved)[0] == "partial"
+    assert receipt_runtime_binding(resolved.extension_path, resolved.receipt_path) is None
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows runners may not allow symlinks")
+def test_symlinked_receipt_is_rejected_by_both_layers(tmp_path: Path) -> None:
+    """A symlink to a valid receipt must not yield a runtime binding."""
+    resolved, original = _installed_receipt_bytes(tmp_path)
+
+    linked = tmp_path / "receipt-symlink.json"
+    resolved.receipt_path.unlink()
+    resolved.receipt_path.symlink_to(linked)
+    linked.write_bytes(original)
+    assert installation_state(resolved)[0] == "partial"
+    assert receipt_runtime_binding(resolved.extension_path, resolved.receipt_path) is None
 
 
 def _ready_status(resolved) -> AfterEffectsStatus:

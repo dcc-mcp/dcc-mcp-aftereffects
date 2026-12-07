@@ -47,6 +47,21 @@ def _bounded_text(value: Any, maximum: int) -> bool:
     return isinstance(value, str) and 0 < len(value) <= maximum and "\0" not in value
 
 
+def _receipt_is_adapter_owned(receipt_path: Path) -> bool:
+    """Whether a receipt artifact is a single regular file owned by the adapter.
+
+    The installer rejects symlink and multi-link receipts so a foreign profile
+    cannot masquerade as an adapter-owned install. Runtime readiness must apply
+    the exact same ownership rule; otherwise a linked receipt can be followed to
+    a valid payload and reported ready even though installation_state rejects it.
+    """
+    try:
+        details = receipt_path.lstat()
+    except OSError:
+        return False
+    return not stat.S_ISLNK(details.st_mode) and int(details.st_nlink) == 1
+
+
 def _process_executable_path(pid: int) -> Path | None:
     if pid <= 0 or pid > 2_147_483_647:
         return None
@@ -398,13 +413,8 @@ def installation_state(
         return ("partial" if exists or receipt_exists else "fresh"), None
     if not exists:
         return "partial", receipt
-    if receipt_override is None:
-        try:
-            receipt_details = resolved.receipt_path.lstat()
-        except OSError:
-            return "partial", receipt
-        if stat.S_ISLNK(receipt_details.st_mode) or int(receipt_details.st_nlink) != 1:
-            return "partial", receipt
+    if receipt_override is None and not _receipt_is_adapter_owned(resolved.receipt_path):
+        return "partial", receipt
     receipt_bridge = receipt_bridge_identity(receipt)
     if (
         receipt.get("schema_version") != SCHEMA_VERSION
@@ -761,6 +771,10 @@ def receipt_runtime_binding(
     """
     receipt = read(receipt_path)
     if receipt is None:
+        return None
+    # Match installation_state: a linked receipt is never adapter-owned, even
+    # when read() follows it to an otherwise valid payload.
+    if not _receipt_is_adapter_owned(receipt_path):
         return None
     try:
         if (
