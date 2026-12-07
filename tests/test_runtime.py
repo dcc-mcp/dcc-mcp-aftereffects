@@ -58,7 +58,7 @@ def test_probe_verifies_a_real_host_call():
     assert status.target == "default"
     assert status.identity["host"] == "after-effects"
     assert status.identity["bridge_kind"] == "cep"
-    assert status.identity["broker"]["version"] == "0.12.0"
+    assert status.identity["broker"]["version"] == "0.14.2"
 
 
 def test_probe_reports_host_call_failure_without_claiming_readiness():

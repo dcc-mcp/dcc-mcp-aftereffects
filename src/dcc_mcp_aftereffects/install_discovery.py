@@ -34,7 +34,7 @@ from .install_models import InstallRequest, ResolvedInstall
 MIN_HOST_VERSION = Version("24.0")
 MIN_PYTHON_VERSION = Version("3.9")
 MIN_CORE_VERSION = Version("0.22.2")
-MIN_ADOBEPY_VERSION = Version("0.12.0")
+MIN_ADOBEPY_VERSION = Version("0.14.2")
 _MAX_VERSION_LENGTH = 39
 _FINAL_VERSION = re.compile(
     r"(0|[1-9][0-9]{0,8})(?:\.(0|[1-9][0-9]{0,8}))?"
@@ -50,14 +50,14 @@ _MAX_PYTHON_MODULE_BYTES = 32 * 1024 * 1024
 _MAX_DISTRIBUTION_METADATA_BYTES = 16 * 1024 * 1024
 _MAX_DISTRIBUTION_METADATA_FILES = 256
 _PUBLISHED_ADOBEPY_RELEASES: dict[tuple[str, str], dict[str, str]] = {
-    ("0.12.0", "windows-x64"): {
-        "cli_sha256": "5ab96c36a913bd39a30af5d77ee3af17e5e080a50d1a27823be97a4eee67bf0d",
-        "cli_bytes": "4945920",
-        "manifest_sha256": "9a19ef5517e570070f20d95d876dd68c5cc6f0073c04a0855e2b7f095060713a",
+    ("0.14.2", "windows-x64"): {
+        "cli_sha256": "2dcfc30f77bb2270da63ce4c5ea85af92b3fe11fdd4c0ed5d1fbc63d7acd648c",
+        "cli_bytes": "4959232",
+        "manifest_sha256": "7c6439b006e0e93fda178f852fbaaac35b4e02b2e50237720a24b5df0dae0a49",
         "manifest_bytes": "815",
-        "archive_sha256": "b7c4923b474f01447f6f05666a8bd48c0beb4e0b7409b2842e1b506d1f12b48a",
-        "release_tag": "adobepy-v0.12.0",
-        "asset": "adobepy-0.12.0-windows-x64.zip",
+        "archive_sha256": "13c2b419c4daaff4b62f4db51b9445d64082f62edc5dce99d21c11743211a3ca",
+        "release_tag": "adobepy-v0.14.2",
+        "asset": "adobepy-0.14.2-windows-x64.zip",
     }
 }
 

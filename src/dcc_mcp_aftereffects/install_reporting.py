@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 
 from .__version__ import __version__
 from .install_contract import SCHEMA_VERSION, runtime_core_version
-from .install_discovery import PreflightError
+from .install_discovery import _PUBLISHED_ADOBEPY_RELEASES, PreflightError
 from .install_models import InstallRequest, ResolvedInstall
 
 
@@ -66,14 +66,27 @@ def launch_host_command(resolved: ResolvedInstall) -> list[str]:
     return [str(resolved.host_path)]
 
 
+def _windows_adobepy_release() -> tuple[str, dict[str, str]]:
+    """Return the single pinned Windows adobepy release from the shared pin map."""
+    versions = [
+        (version, pin)
+        for (version, runtime), pin in _PUBLISHED_ADOBEPY_RELEASES.items()
+        if runtime == "windows-x64"
+    ]
+    if len(versions) != 1:
+        raise RuntimeError("expected exactly one pinned Windows adobepy release")
+    return versions[0]
+
+
 def _acquire_adobepy_steps(request: InstallRequest, reason: str) -> list[dict[str, Any]]:
     if sys.platform != "win32":
         return []
+    version, pin = _windows_adobepy_release()
     script = (
         "$ErrorActionPreference='Stop';"
         "$root=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) "
-        "'dcc-mcp\\adobepy\\0.12.0';"
-        "$bundle=Join-Path $root 'adobepy-0.12.0-windows-x64';"
+        f"'dcc-mcp\\adobepy\\{version}';"
+        f"$bundle=Join-Path $root '{pin['asset'][:-4]}';"
         "$cli=Join-Path $bundle 'bin\\adobepy.exe';"
         "if(Test-Path -LiteralPath $root){"
         "$item=Get-Item -LiteralPath $root -Force;"
@@ -85,16 +98,16 @@ def _acquire_adobepy_steps(request: InstallRequest, reason: str) -> list[dict[st
         "New-Item -ItemType Directory -Path $parent -Force|Out-Null;"
         "$archive=Join-Path $parent ('.adobepy-'+[Guid]::NewGuid().ToString('N')+'.zip');"
         "try{Invoke-WebRequest -UseBasicParsing -Uri "
-        "'https://github.com/dcc-mcp/adobepy/releases/download/adobepy-v0.12.0/"
-        "adobepy-0.12.0-windows-x64.zip' -OutFile $archive;"
+        f"'https://github.com/dcc-mcp/adobepy/releases/download/{pin['release_tag']}/"
+        f"{pin['asset']}' -OutFile $archive;"
         "if((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()"
-        "-ne 'b7c4923b474f01447f6f05666a8bd48c0beb4e0b7409b2842e1b506d1f12b48a')"
+        f"-ne '{pin['archive_sha256']}')"
         "{throw 'adobepy archive checksum mismatch'};"
         "New-Item -ItemType Directory -Path $root|Out-Null;"
         "Expand-Archive -LiteralPath $archive -DestinationPath $root}"
         "finally{Remove-Item -LiteralPath $archive -Force -ErrorAction SilentlyContinue}};"
         "if((Get-FileHash -LiteralPath $cli -Algorithm SHA256).Hash.ToLowerInvariant()"
-        "-ne '5ab96c36a913bd39a30af5d77ee3af17e5e080a50d1a27823be97a4eee67bf0d')"
+        f"-ne '{pin['cli_sha256']}')"
         "{throw 'adobepy executable checksum mismatch'};"
         "[Environment]::SetEnvironmentVariable('ADOBEPY_CLI',$cli,'User');"
         "Write-Output $cli"

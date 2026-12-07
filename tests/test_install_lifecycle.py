@@ -66,7 +66,7 @@ def _python_module_identities(tmp_path: Path) -> dict[str, object]:
     for key, distribution, version, package in (
         ("adapter", "dcc-mcp-aftereffects", "0.7.0", "dcc_mcp_aftereffects"),
         ("core", "dcc-mcp-core", "0.20.21", "dcc_mcp_core"),
-        ("adobepy", "adobepy", "0.12.0", "adobe.after_effects"),
+        ("adobepy", "adobepy", "0.14.2", "adobe.after_effects"),
     ):
         relative = Path(*package.split(".")) / "__init__.py"
         module = root / relative
@@ -125,7 +125,7 @@ def resolved_install(
     )
     signature_helper.parent.mkdir(parents=True)
     signature_helper.write_bytes(b"powershell")
-    bridge_bundle = tmp_path / "adobepy-0.12.0-windows-x64"
+    bridge_bundle = tmp_path / "adobepy-0.14.2-windows-x64"
     bridge_cli = bridge_bundle / "bin" / "adobepy.exe"
     bridge_cli.parent.mkdir(parents=True)
     bridge_cli.write_bytes(b"cli")
@@ -134,7 +134,7 @@ def resolved_install(
         json.dumps(
             {
                 "name": "adobepy",
-                "version": "0.12.0",
+                "version": "0.14.2",
                 "runtime": "windows-x64",
                 "includes": ["bin/adobepy.exe"],
             }
@@ -160,7 +160,7 @@ def resolved_install(
         target="default",
         bridge_identity={
             "executable": str(bridge_cli.resolve()),
-            "version": "0.12.0",
+            "version": "0.14.2",
             "runtime": "windows-x64",
             "bytes": len(cli_bytes),
             "sha256": hashlib.sha256(cli_bytes).hexdigest(),
@@ -210,7 +210,7 @@ def healthy_dependencies(runner: BridgeRunner) -> LifecycleDependencies:
                 "bridge_kind": "cep",
                 "target": resolved.target,
                 "host_version": resolved.host_version,
-                "bridge_version": "0.12.0",
+                "bridge_version": "0.14.2",
                 "host_pid": host_pid,
                 "process_start_identity": "test-host-start:41001",
                 "process_executable": str(resolved.host_path),
@@ -223,7 +223,7 @@ def healthy_dependencies(runner: BridgeRunner) -> LifecycleDependencies:
                     "pid": broker_pid,
                     "process_start_identity": "test-broker-start:41002",
                     "executable": str(resolved.adobepy_cli),
-                    "version": "0.12.0",
+                    "version": "0.14.2",
                     "instance_id": "adobepy-test-instance",
                 },
             },
