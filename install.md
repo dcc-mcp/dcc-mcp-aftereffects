@@ -53,8 +53,11 @@ An Internal workstation image may provide an already-built and approved CEP
 bridge. In that case the shared Core CLI can create an idempotent directory
 link without copying the bridge or using a Developer Tool:
 
+Install `dccmcp` separately using the [CLI instructions](README.md#install-or-update-the-cli);
+the adapter wheel does not provide it.
+
 ```powershell
-dcc-mcp-cli install --dcc-type aftereffects `
+dccmcp install --dcc-type aftereffects `
   --plugin-source <cep-bridge-root> `
   --adobe-debug-root "$env:APPDATA\Adobe\CEP\extensions" `
   --execute
@@ -66,7 +69,7 @@ and source mapping; the public adapter package does not claim to contain a
 static `aftereffects_cep` source tree. Use `DCC_MCP_PLUGIN_SOURCE` and
 `DCC_MCP_ADOBE_DEBUG_ROOT` for stable workstation profiles. A filesystem link
 does not prove that After Effects loaded the extension, so run the adapter
-verification and `dcc-mcp-cli wait-ready --dcc-type aftereffects` afterward.
+verification and `dccmcp wait-ready --dcc-type aftereffects` afterward.
 The adapter-owned lifecycle below remains the production path for generated
 bridges, trust checks, receipts, upgrades, and uninstall.
 
@@ -209,8 +212,8 @@ See Adobe's [CEP panel menu contract](https://github.com/Adobe-CEP/CEP-Resources
 
 ```text
 dcc-mcp-aftereffects verify --dcc-path "<absolute After Effects path>" --python "<adapter python>" --json
-dcc-mcp-cli wait-ready --dcc-type aftereffects --require host_execution_bridge --require main_thread_executor
-dcc-mcp-cli search --query "After Effects project ping" --dcc-type aftereffects
+dccmcp wait-ready --dcc-type aftereffects --require host_execution_bridge --require main_thread_executor
+dccmcp search --query "After Effects project ping" --dcc-type aftereffects
 ```
 
 Verification validates the complete typed file/directory/link receipt closure,
@@ -279,4 +282,4 @@ broker's public-safe rejection reason (numeric `code`, `message`, and
 capability, and readiness remains fail-closed.
 
 For shared runtime diagnosis, keep the redacted failure report and run
-`dcc-mcp-cli doctor` and `dcc-mcp-cli list`.
+`dccmcp doctor` and `dccmcp list`.
