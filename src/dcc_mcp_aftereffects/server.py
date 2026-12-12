@@ -16,8 +16,17 @@ from .__version__ import __version__
 from .capabilities import aftereffects_capabilities
 from .config import AfterEffectsConfig
 from .context import collect_context
-from .install_discovery import default_state_dir
+from .install_discovery import (
+    default_state_dir,
+    runtime_receipt_paths,
+)
 from .install_io import capture_bootstrap_errors
+from .install_verification import (
+    observe_process_identity,
+    receipt_artifact_present,
+    receipt_bound_runtime_identity_valid,
+    receipt_runtime_binding,
+)
 from .runtime import AfterEffectsStatus, probe_aftereffects
 
 logger = logging.getLogger(__name__)
@@ -37,11 +46,15 @@ class AfterEffectsMcpServer(DccServerBase):
         config: AfterEffectsConfig | None = None,
         broker_factory: Callable[..., BrokerHandle] = ensure_broker,
         readiness_probe: Callable[..., AfterEffectsStatus] = probe_aftereffects,
+        receipt_binding_provider: Callable[[], dict[str, Any] | None] | None = None,
+        process_probe: Callable[[int], dict[str, Any]] = observe_process_identity,
     ) -> None:
         self.adapter_config = config or AfterEffectsConfig.from_env()
         self.broker: BrokerHandle | None = None
         self._broker_factory = broker_factory
         self._readiness_probe = readiness_probe
+        self._receipt_binding_provider = receipt_binding_provider
+        self._process_probe = process_probe
         self._bridge_status = AfterEffectsStatus(False, "bridge has not been checked")
         self._watch_stop = threading.Event()
         self._watch_thread: threading.Thread | None = None
@@ -74,6 +87,21 @@ class AfterEffectsMcpServer(DccServerBase):
             return self.broker.url, self.broker.token
         return self.adapter_config.broker_url, self.adapter_config.token
 
+    def _receipt_binding(self) -> tuple[dict[str, Any] | None, bool]:
+        """Resolve the adapter-owned receipt binding and whether a receipt artifact exists."""
+        if self._receipt_binding_provider is not None:
+            binding = self._receipt_binding_provider()
+            return binding, binding is not None
+        try:
+            extension_path, receipt_path = runtime_receipt_paths()
+            binding = receipt_runtime_binding(extension_path, receipt_path)
+            return binding, receipt_artifact_present(receipt_path)
+        except Exception:  # noqa: BLE001 - readiness must stay queryable on profile errors
+            # The CEP profile could not be resolved (or the receipt is unreadable).
+            # Treat this as an invalid receipt artifact instead of a fresh profile:
+            # a ready RPC must never restore readiness without a verified receipt.
+            return None, True
+
     def _sample_bridge(self) -> AfterEffectsStatus:
         broker_url, token = self._active_connection()
         status = self._readiness_probe(
@@ -82,20 +110,44 @@ class AfterEffectsMcpServer(DccServerBase):
             target=self.adapter_config.target,
             timeout=self.adapter_config.timeout,
         )
-        changed = status != self._bridge_status
-        self._bridge_status = status
-        self._readiness.probe.set_dcc_ready(status.ready)
+        binding, artifact_present = self._receipt_binding()
+        if binding is None:
+            receipt_bound = not artifact_present
+        else:
+            receipt_bound = receipt_bound_runtime_identity_valid(
+                binding, status, self._process_probe
+            )
+        ready = status.ready and receipt_bound
+        effective = (
+            status
+            if ready
+            else AfterEffectsStatus(
+                False,
+                (
+                    status.reason
+                    if not status.ready
+                    else "The ready CEP session does not match the adapter-owned install receipt"
+                ),
+                version=status.version,
+                target=status.target,
+                error_type=status.error_type,
+                rejection=status.rejection,
+            )
+        )
+        changed = effective != self._bridge_status
+        self._bridge_status = effective
+        self._readiness.probe.set_dcc_ready(ready)
         if changed:
-            if status.ready:
+            if ready:
                 logger.info("After Effects bridge is ready (version %s)", status.version)
             else:
-                logger.warning("After Effects bridge is not ready: %s", status.reason)
+                logger.warning("After Effects bridge is not ready: %s", effective.reason)
             if self.is_running:
                 self.update_gateway_metadata(
-                    scene="bridge_ready" if status.ready else "bridge_waiting",
+                    scene="bridge_ready" if ready else "bridge_waiting",
                     version=status.version or "",
                 )
-        return status
+        return effective
 
     def _watch_bridge(self) -> None:
         while not self._watch_stop.wait(self.adapter_config.poll_interval):

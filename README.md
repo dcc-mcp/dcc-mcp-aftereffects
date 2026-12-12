@@ -120,14 +120,15 @@ Set `ADOBEPY_TOKEN` to the same non-default token used when installing the bridg
 
 The adapter reports ready only after the target After Effects bridge advertises
 the complete typed/official-DOM contract, a real host version RPC succeeds, and
-trusted runtime identity is available. adobepy 0.12.0 still rejects After Effects
-identity until CEP launch-receipt/bootstrap support exists, so readiness remains
-fail-closed. The dependency update does not claim live-host support.
+trusted runtime identity is available. adobepy 0.14.2 attests After Effects CEP
+identity through the shared runtime-identity contract; the adapter still binds
+that claim to the observed host process and its own receipt and fails closed on
+mismatch. A packaging/SDK update alone does not claim live-host acceptance.
 A broker process is stopped only when it was started by this adapter.
 
-Find the CEP panel under **Window > Extensions**. The pinned adobepy 0.12.0
-template calls it **adobepy Bridge**; newer templates may use
-**DCC Buddy / AdobePy Bridge**. The installed manifest determines the label.
+Find the CEP panel under **Window > Extensions**. The pinned adobepy 0.14.2
+template calls it **DCC Buddy / AdobePy Bridge**; older templates may use
+**adobepy Bridge**. The installed manifest determines the label.
 A source change does not update this adapter's audited CLI pin or an existing
 extension. Opening the panel does not establish readiness. See
 [finding the panel](install.md#find-the-bridge-panel) before treating a missing
