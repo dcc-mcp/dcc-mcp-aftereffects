@@ -1,6 +1,11 @@
 # Install dcc-mcp-aftereffects
 
-This runbook installs, verifies, upgrades, and removes the DCC-MCP adapter for
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/dcc-buddy-aftereffects-icon-dark.svg">
+  <img align="right" src="docs/assets/dcc-buddy-aftereffects-icon.svg" width="32" height="32" alt="">
+</picture>
+
+This runbook installs, verifies, upgrades, and removes the DCC Buddy adapter for
 Adobe After Effects. Agents should read the
 [raw file](https://raw.githubusercontent.com/dcc-mcp/dcc-mcp-aftereffects/main/install.md)
 before changing an installation.
@@ -21,7 +26,7 @@ point and do not claim catalog installation is complete.
 - **Authentication:** one non-empty `ADOBEPY_TOKEN` shared by the broker and
   CEP bridge.
 - **Permissions:** write access to the current user's CEP extension and
-  DCC-MCP state directories.
+  DCC Buddy state directories.
 
 The PyPI `adobepy` wheel contains the Python SDK, not the Rust CLI. On Windows,
 use the official `adobepy-v0.12.0` release asset
@@ -187,9 +192,9 @@ No delete-then-copy update is used.
 
 After Effects exposes CEP panels through **Window > Extensions**. Look for
 **adobepy Bridge** with this adapter's pinned adobepy 0.12.0 template. A newer
-template may label it **DCC-MCP / AdobePy Bridge**; inspect the installed
+template may label it **DCC Buddy / AdobePy Bridge**; inspect the installed
 `CSXS/manifest.xml` instead of assuming a version from its label. This is an
-extension entry, not a custom top-level DCC-MCP menu.
+extension entry, not a custom top-level DCC Buddy menu.
 
 For a missing entry, distinguish an unloaded/uninstalled extension, unsupported
 host version, cached older payload or duplicate bundle ID, and a reported

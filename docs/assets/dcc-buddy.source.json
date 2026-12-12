@@ -1,0 +1,31 @@
+{
+  "product": "DCC Buddy",
+  "host": "aftereffects",
+  "source": "dcc-mcp/artwork",
+  "revision": "93d5f7b55ddb6877c1e3857d3e64252e6b17d667",
+  "version": "0.2.0-rc.1",
+  "manifest": "studio/adapters/manifest.json",
+  "manifestSha256": "29e3a18cd433cdf2c53e8a2fc39cbd134d61b2cbda1989c59490e35a804f4e74",
+  "assets": [
+    {
+      "path": "docs/assets/dcc-mcp-aftereffects.svg",
+      "source": "studio/adapters/aftereffects/lockup-light.svg",
+      "sha256": "1eaabc6870a56c701f5bd998a484366d18e6a988c33858f8df0d9c2aa731c1bf"
+    },
+    {
+      "path": "docs/assets/dcc-buddy-aftereffects-dark.svg",
+      "source": "studio/adapters/aftereffects/lockup-dark.svg",
+      "sha256": "2a3afdea10a1ace21e0f0721446c0bfdc03f470a14e464c750bae21349167bd4"
+    },
+    {
+      "path": "docs/assets/dcc-buddy-aftereffects-icon.svg",
+      "source": "studio/adapters/aftereffects/icon-light.svg",
+      "sha256": "6924467546d378e55ab6888df0c4a7f439c764d7d0787bdc388ead72baee0b8c"
+    },
+    {
+      "path": "docs/assets/dcc-buddy-aftereffects-icon-dark.svg",
+      "source": "studio/adapters/aftereffects/icon-dark.svg",
+      "sha256": "446f4f5797c55c951309215bfc5c83e1410e02f893b92cc21f7779129733cae1"
+    }
+  ]
+}

@@ -1,19 +1,22 @@
-# dcc-mcp-aftereffects
+# DCC Buddy for After Effects
 
 <p align="center">
-  <img src="docs/assets/dcc-mcp-aftereffects.svg" alt="DCC-MCP · AFTEREFFECTS" width="600">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/dcc-buddy-aftereffects-dark.svg">
+    <img src="docs/assets/dcc-mcp-aftereffects.svg" alt="DCC Buddy for After Effects" width="600">
+  </picture>
 </p>
 
 <!-- dcc-mcp-coverage-pointer:start -->
 <!-- Generated from dcc-mcp-catalog.yml by scripts/generate_adapter_pointer.py in dcc-mcp/dcc-mcp-core. Do not edit by hand. -->
-## Part of the DCC-MCP host matrix
+## Part of the DCC Buddy host matrix
 
 **dcc-mcp-aftereffects** — Adobe After Effects adapter with typed project, layer, render
 queue, and official DOM workflows.
 
-It is one of **49 host adapters** in the DCC-MCP catalog. Every adapter speaks the same
-MCP protocol and builds on the same core runtime contract; each one exposes the tools
-its own host needs on top of that.
+It is one of **49 host adapters** in the DCC Buddy catalog. Every adapter speaks the
+same MCP protocol and builds on the same core runtime contract; each one exposes the
+tools its own host needs on top of that.
 
 - [All host adapters and install metadata](https://dcc-mcp.github.io/ecosystem)
 - [Host matrix on the core README](https://github.com/dcc-mcp/dcc-mcp-core#readme)
@@ -124,7 +127,7 @@ A broker process is stopped only when it was started by this adapter.
 
 Find the CEP panel under **Window > Extensions**. The pinned adobepy 0.12.0
 template calls it **adobepy Bridge**; newer templates may use
-**DCC-MCP / AdobePy Bridge**. The installed manifest determines the label.
+**DCC Buddy / AdobePy Bridge**. The installed manifest determines the label.
 A source change does not update this adapter's audited CLI pin or an existing
 extension. Opening the panel does not establish readiness. See
 [finding the panel](install.md#find-the-bridge-panel) before treating a missing
