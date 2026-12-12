@@ -2,6 +2,29 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.9.0](https://github.com/dcc-mcp/dcc-mcp-aftereffects/compare/v0.8.0...v0.9.0) (2026-12-12)
+
+
+### Features
+
+* refresh DCC Buddy branding for After Effects ([7eed2dc](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/7eed2dccd12a36d22f55ad586f550ed529649a21))
+* refresh DCC Buddy branding for After Effects ([5cc2563](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/5cc25631e4eace9591aa2ec3d81652ed00a5323d))
+* **ux:** surface broker connection rejection reason on readiness failures ([852b9a7](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/852b9a74bdecfee348dd1521da9cad4ede916a2b))
+* **ux:** surface broker connection rejection reason on readiness failures ([fec27e9](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/fec27e9913100cacc4afc8257996a7848f3fd32f))
+
+
+### Bug Fixes
+
+* **install:** preserve venv symlink path for --python interpreter ([#45](https://github.com/dcc-mcp/dcc-mcp-aftereffects/issues/45)) ([727768e](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/727768ef7f370ab2d1a6d4f78ba11566d829d445))
+* require dcc-mcp-core 0.22.2 for the shared registry ([#43](https://github.com/dcc-mcp/dcc-mcp-aftereffects/issues/43)) ([f6be540](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/f6be5407e4eb55d222b7ba0677490dce548e615d))
+* support verified After Effects executable locations ([#36](https://github.com/dcc-mcp/dcc-mcp-aftereffects/issues/36)) ([548db46](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/548db46e133d8ac0cd90ed749b5eb2d1767b3592))
+* **ux:** replace blacklist with strict allowlist for broker rejection text ([56242b9](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/56242b97d024044bca8a8595877c478915f4a858))
+
+
+### Documentation
+
+* refresh the generated DCC-MCP host matrix pointer ([#39](https://github.com/dcc-mcp/dcc-mcp-aftereffects/issues/39)) ([d31abc0](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/d31abc0f6015543707b20fc816a87c5cbe849bdc))
+
 ## [0.8.0](https://github.com/dcc-mcp/dcc-mcp-aftereffects/compare/v0.7.3...v0.8.0) (2026-10-28)
 
 
