@@ -1,4 +1,4 @@
-"""Mandatory integration with the published adobepy 0.12 SDK (no live host)."""
+"""Mandatory integration with the published adobepy 0.14 SDK (no live host)."""
 
 import copy
 import ctypes
@@ -23,7 +23,7 @@ def identity_wire():
             "pid": 42,
             "processStartIdentity": "windows-filetime:133700000000000000",
             "executablePath": "C:/adobepy/bin/adobepy.exe",
-            "runtimeVersion": "0.12.0",
+            "runtimeVersion": "0.14.2",
             "instanceId": "11111111-1111-4111-8111-111111111111",
         },
         "host": {
@@ -37,6 +37,7 @@ def identity_wire():
             "target": "default",
             "bridgeKind": "cep",
             "bridgeVersion": "0.1.0",
+            "connectionId": 7,
             "connectedAtEpochMs": 1_800_000_000_000,
             "instanceId": "22222222-2222-4222-8222-222222222222",
             "installedPluginRoot": "C:/CEP/aftereffects",
@@ -69,13 +70,13 @@ class PublishedSdkClient(BrokerClient):
 
 
 def test_published_sdk_typed_attestation_reaches_adapter():
-    assert importlib.metadata.version("adobepy") == "0.12.0"
+    assert importlib.metadata.version("adobepy") == "0.14.2"
     client = PublishedSdkClient()
     status = probe_aftereffects(client=client)
     assert status.ready is True
     assert status.version == "24.6.2"
     assert status.identity == _normalize_runtime_identity(identity_wire())
-    assert status.identity["broker"]["version"] == "0.12.0"
+    assert status.identity["broker"]["version"] == "0.14.2"
     assert status.identity["bridge_version"] == "0.1.0"
     assert [path for path, _ in client.requests] == ["/v1/rpc", "/v1/runtime-identity"]
 
@@ -97,6 +98,30 @@ def test_typed_and_wire_attestations_are_equivalent_and_validate_all_fields():
         malformed = copy.deepcopy(wire)
         malformed[section][field] = invalid
         assert _normalize_runtime_identity(malformed) is None
+
+
+def test_cep_attestation_requires_connection_id_from_published_sdk():
+    """The 0.14 attestation adds connectionId; the legacy 0.12 claim must fail closed."""
+    wire = identity_wire()
+    assert RuntimeIdentityAttestation.from_broker(wire).bridge.connection_id == 7
+
+    legacy = copy.deepcopy(wire)
+    legacy["bridge"].pop("connectionId")
+    with pytest.raises(ValueError, match="runtime identity|exact runtime identity fields"):
+        RuntimeIdentityAttestation.from_broker(legacy)
+    assert _normalize_runtime_identity(legacy) is None
+
+
+def test_typed_facade_attestation_reaches_readiness_without_live_host():
+    """Exercise the SDK's real AfterEffects.runtime_identity() path, not a stub."""
+    from adobe.after_effects import AfterEffects
+
+    client = PublishedSdkClient()
+    status = probe_aftereffects(client=client, app_factory=AfterEffects)
+    assert status.ready is True
+    assert status.version == "24.6.2"
+    assert status.identity["broker"]["version"] == "0.14.2"
+    assert [path for path, _ in client.requests] == ["/v1/rpc", "/v1/runtime-identity"]
 
 
 @pytest.mark.parametrize(

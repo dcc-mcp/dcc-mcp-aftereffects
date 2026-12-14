@@ -1532,7 +1532,7 @@ def test_python_module_byte_drift_stops_before_staging_or_installer(
         for key, distribution, version in (
             ("adapter", "dcc-mcp-aftereffects", "0.7.0"),
             ("core", "dcc-mcp-core", "0.20.21"),
-            ("adobepy", "adobepy", "0.12.0"),
+            ("adobepy", "adobepy", "0.14.2"),
         )
     }
     resolved = replace(resolved_install(tmp_path), python_modules=captured)
@@ -3353,9 +3353,10 @@ def test_acquire_failure_has_pinned_executable_windows_remediation(
         "-NonInteractive",
         "-Command",
     ]
-    assert "adobepy-v0.12.0" in acquire[4]
-    assert "b7c4923b474f01447f6f05666a8bd48c0beb4e0b7409b2842e1b506d1f12b48a" in acquire[4]
-    assert "5ab96c36a913bd39a30af5d77ee3af17e5e080a50d1a27823be97a4eee67bf0d" in acquire[4]
+    assert "adobepy-v0.14.2" in acquire[4]
+    pins = install_discovery._PUBLISHED_ADOBEPY_RELEASES[("0.14.2", "windows-x64")]
+    assert pins["archive_sha256"] in acquire[4]
+    assert pins["cli_sha256"] in acquire[4]
     assert retry == [
         "dcc-mcp-aftereffects",
         "install",

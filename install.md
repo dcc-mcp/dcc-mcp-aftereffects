@@ -22,18 +22,18 @@ point and do not claim catalog installation is complete.
 - **Python:** 3.9 or newer for the adapter sidecar; this is not After Effects'
   embedded ExtendScript runtime.
 - **dcc-mcp-core:** `>=0.22.2,<1.0.0` in the selected Python environment.
-- **adobepy:** Python SDK 0.12.0 plus the matching audited `adobepy` CLI binary.
+- **adobepy:** Python SDK 0.14.2 plus the matching audited `adobepy` CLI binary.
 - **Authentication:** one non-empty `ADOBEPY_TOKEN` shared by the broker and
   CEP bridge.
 - **Permissions:** write access to the current user's CEP extension and
   DCC Buddy state directories.
 
 The PyPI `adobepy` wheel contains the Python SDK, not the Rust CLI. On Windows,
-use the official `adobepy-v0.12.0` release asset
-`adobepy-0.12.0-windows-x64.zip`. The adapter pins its published archive SHA-256
-`b7c4923b474f01447f6f05666a8bd48c0beb4e0b7409b2842e1b506d1f12b48a`
+use the official `adobepy-v0.14.2` release asset
+`adobepy-0.14.2-windows-x64.zip`. The adapter pins its published archive SHA-256
+`13c2b419c4daaff4b62f4db51b9445d64082f62edc5dce99d21c11743211a3ca`
 and the extracted `bin/adobepy.exe` SHA-256
-`5ab96c36a913bd39a30af5d77ee3af17e5e080a50d1a27823be97a4eee67bf0d`.
+`2dcfc30f77bb2270da63ce4c5ea85af92b3fe11fdd4c0ed5d1fbc63d7acd648c`.
 Set `ADOBEPY_CLI` to that executable. An optional `ADOBEPY_CLI_SHA256` must equal
 the pinned executable digest; it cannot introduce a new trust root. The
 package-owned digest map binds the selected versioned asset, bounded manifest,
@@ -173,12 +173,13 @@ All lifecycle verbs accept the uniform flags `--json`, `--yes`, `--dry-run`,
    closed instead of treating a broker socket or manual UI claim as readiness.
 
 The official CEP layout is `CSXS/manifest.xml`. The adapter consumes adobepy
-0.12.0's validated typed runtime identity and uses canonical OS process-start
-tokens. However, adobepy 0.12.0 still returns `ERROR_IDENTITY_UNAVAILABLE` for
-After Effects until trusted CEP launch-receipt/bootstrap plumbing exists. This
-migration preserves that failure: it does not establish live After Effects
-readiness. CI verifies SDK compatibility with synthetic broker responses, not a
-licensed live host.
+0.14.2's validated typed runtime identity and uses canonical OS process-start
+tokens. AdobePy 0.14.2 attests After Effects CEP sessions through the shared
+typed runtime-identity contract (upstream fix #107); older 0.12.0 builds
+rejected the same claim as `ERROR_IDENTITY_UNAVAILABLE`. This adapter binds the
+attestation to the independently observed host process and its receipted CEP
+module, and still fails closed on any mismatch. CI verifies SDK compatibility
+with synthetic broker responses, not a licensed live host.
 
 An existing target without a matching receipt is `partial`; install and upgrade
 preserve it and fail closed instead of guessing ownership. Upgrade keeps the old
@@ -191,8 +192,8 @@ No delete-then-copy update is used.
 ### Find the bridge panel
 
 After Effects exposes CEP panels through **Window > Extensions**. Look for
-**adobepy Bridge** with this adapter's pinned adobepy 0.12.0 template. A newer
-template may label it **DCC Buddy / AdobePy Bridge**; inspect the installed
+**DCC Buddy / AdobePy Bridge** with this adapter's pinned adobepy 0.14.2
+template. An older template may label it **adobepy Bridge**; inspect the installed
 `CSXS/manifest.xml` instead of assuming a version from its label. This is an
 extension entry, not a custom top-level DCC Buddy menu.
 

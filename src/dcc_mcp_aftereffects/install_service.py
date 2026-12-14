@@ -505,6 +505,7 @@ def _install_or_upgrade(
             "files": file_manifest(staged),
             "python_modules": dict(resolved.python_modules),
             "bridge": dict(resolved.bridge_identity),
+            "bridge_identity": dict(resolved.bridge_identity),
             "broker_url": resolved.broker_url,
             "target": resolved.target,
             "installed_at": datetime.now(timezone.utc).isoformat(),
