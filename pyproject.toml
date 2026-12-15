@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "dcc-mcp-aftereffects"
-version = "0.8.0"
+version = "0.9.0"
 description = "DCC Buddy for After Effects — Work with After Effects compositions through MCP"
 readme = "README.md"
 requires-python = ">=3.9"
