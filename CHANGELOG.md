@@ -2,6 +2,35 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.9.0](https://github.com/dcc-mcp/dcc-mcp-aftereffects/compare/v0.8.0...v0.9.0) (2026-12-15)
+
+
+### Features
+
+* refresh DCC Buddy branding for After Effects ([7eed2dc](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/7eed2dccd12a36d22f55ad586f550ed529649a21))
+* refresh DCC Buddy branding for After Effects ([5cc2563](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/5cc25631e4eace9591aa2ec3d81652ed00a5323d))
+* **ux:** surface broker connection rejection reason on readiness failures ([852b9a7](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/852b9a74bdecfee348dd1521da9cad4ede916a2b))
+* **ux:** surface broker connection rejection reason on readiness failures ([fec27e9](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/fec27e9913100cacc4afc8257996a7848f3fd32f))
+
+
+### Bug Fixes
+
+* **deps:** pair adapter with adobepy 0.14.2 for CEP identity ([e5ea88c](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/e5ea88cce30c16f8967a556b2a9f16ed67a054b2))
+* **deps:** pair adapter with adobepy 0.14.2 for CEP identity ([e3bc84e](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/e3bc84eded63d731a3078ca23e91c8714607b7e1))
+* **install:** apply receipt ownership checks to runtime binding ([4ece96a](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/4ece96afe8458ba8b482e3144c6f9056fa91d5ee))
+* **install:** preserve venv symlink path for --python interpreter ([#45](https://github.com/dcc-mcp/dcc-mcp-aftereffects/issues/45)) ([727768e](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/727768ef7f370ab2d1a6d4f78ba11566d829d445))
+* **install:** require selected CLI digests for same-version receipts ([45e6c8c](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/45e6c8c400ea01b209a749472898558dc4433d67))
+* **install:** validate owned receipts on upgrade and gate readiness ([9d110de](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/9d110de78fcae38f212b55af97cb8b6c1d7536a8))
+* **install:** verify migrated receipts and harden server readiness ([2b8b2ac](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/2b8b2acc21fccae7312e212fc01c78681bb0e139))
+* require dcc-mcp-core 0.22.2 for the shared registry ([#43](https://github.com/dcc-mcp/dcc-mcp-aftereffects/issues/43)) ([f6be540](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/f6be5407e4eb55d222b7ba0677490dce548e615d))
+* support verified After Effects executable locations ([#36](https://github.com/dcc-mcp/dcc-mcp-aftereffects/issues/36)) ([548db46](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/548db46e133d8ac0cd90ed749b5eb2d1767b3592))
+* **ux:** replace blacklist with strict allowlist for broker rejection text ([56242b9](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/56242b97d024044bca8a8595877c478915f4a858))
+
+
+### Documentation
+
+* refresh the generated DCC-MCP host matrix pointer ([#39](https://github.com/dcc-mcp/dcc-mcp-aftereffects/issues/39)) ([d31abc0](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/d31abc0f6015543707b20fc816a87c5cbe849bdc))
+
 ## [0.8.0](https://github.com/dcc-mcp/dcc-mcp-aftereffects/compare/v0.7.3...v0.8.0) (2026-10-28)
 
 
