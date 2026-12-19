@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.9.1](https://github.com/dcc-mcp/dcc-mcp-aftereffects/compare/v0.9.0...v0.9.1) (2026-12-18)
+
+
+### Documentation
+
+* refresh After Effects CLI guidance ([3615af9](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/3615af977b67c9791af812efa7a0f50bde07a857))
+* refresh After Effects CLI guidance ([3c43108](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/3c43108d987b1c2a5384b07a669fa14825702ffb))
+
 ## [0.9.0](https://github.com/dcc-mcp/dcc-mcp-aftereffects/compare/v0.8.0...v0.9.0) (2026-12-15)
 
 
