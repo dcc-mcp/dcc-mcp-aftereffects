@@ -154,7 +154,9 @@ connection capability, and readiness stays fail-closed.
   create text/solid/footage layers; edit text, transforms, keyframes, and order.
 - `aftereffects-render`: inspect and control the render queue, queue
   compositions, configure render settings and output modules, and save one
-  verified preview frame as PNG without using the queue.
+  verified preview frame as PNG without using the queue. Frame export keeps the
+  original pixels by default; 32 bpc SDR preview compensation is explicit and
+  lossy.
 - `aftereffects-advanced`: structured access to the complete official object
   model. Raw ExtendScript is an explicit destructive fallback, not the primary
   API.

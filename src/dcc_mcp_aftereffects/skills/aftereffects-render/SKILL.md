@@ -23,4 +23,9 @@ queue operations may block and should be invoked only after outputs are set.
 Use `save_frame_png` for a single preview frame: pass an exact composition item
 ID, a zero-based frame offset, and a new absolute `.png` path. It waits for and
 validates the complete file, does not use the render queue, and returns the raw
-frame by default.
+frame by default. `compensate_sdr_preview=true` is an explicit, lossy opt-in for
+the verified 32 bpc Rec.709 Gamma 2.4 non-linearized project configuration: it
+recovers SDR preview colors by multiplying by 10, unpremultiplying, and
+clamping highlights; highlights that exceed 1.0 are lost. Omit the option for
+the original PNG on any configuration. Requesting compensation on any other
+configuration is an explicit error.

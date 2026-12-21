@@ -17,6 +17,7 @@ from ._preview_png import (
     PngFormatError,
     PngInfo,
     check_deadline,
+    compensate_sdr_preview_png,
     png_file_looks_finished,
     validate_png,
 )
@@ -642,6 +643,8 @@ _HOST_TOTAL_BUDGET_FRACTION = 0.5
 _FILE_WAIT_BUDGET_FRACTION = 0.75
 _PNG_POLL_INTERVAL_SECONDS = 0.05
 _PUBLISH_WITH_WINDOWS_RENAME = os.name == "nt"
+_SDR_PREVIEW_BITS_PER_CHANNEL = 32
+_SDR_PREVIEW_WORKING_SPACE = "Rec.709 Gamma 2.4"
 
 # Both calls are fixed, argument-only ExtendScript. Avoiding structured DOM here makes repeated
 # exports independent of host DOM reference lifetime after project open/reopen and never enters
@@ -759,6 +762,23 @@ def _frame_settings(app: Any, composition_id: int, *, deadline: float) -> dict[s
     }
 
 
+def _require_supported_sdr_preview(settings: dict[str, Any]) -> None:
+    if (
+        settings["bits_per_channel"] == _SDR_PREVIEW_BITS_PER_CHANNEL
+        and settings["working_space"] == _SDR_PREVIEW_WORKING_SPACE
+        and settings["linearize_working_space"] is False
+    ):
+        return
+    raise ValueError(
+        "compensate_sdr_preview only supports the verified 32 bpc, "
+        f"{_SDR_PREVIEW_WORKING_SPACE!r}, non-linearized configuration; project has "
+        f"bitsPerChannel={settings['bits_per_channel']}, "
+        f"workingSpace={settings['working_space']!r}, "
+        f"linearizeWorkingSpace={settings['linearize_working_space']}. "
+        "Omit compensate_sdr_preview to export the original PNG."
+    )
+
+
 def _wait_for_finished_png(path: Path, *, deadline: float, poll_interval: float) -> bytes:
     """Wait for a stable PNG end marker without repeatedly decoding the whole image."""
     previous: tuple[int, int] | None = None
@@ -811,12 +831,15 @@ def save_frame_png(
     frame: int,
     output_path: str,
     *,
+    compensate_sdr_preview: bool = False,
     timeout_seconds: float = _DEFAULT_FRAME_TIMEOUT_SECONDS,
     app_factory=AfterEffects,
 ) -> dict[str, Any]:
-    """Export one zero-based composition frame as a complete PNG, without the render queue."""
+    """Export one zero-based frame as a complete PNG; opt in only for lossy SDR preview compensation."""
     composition_id = _composition_id(composition_id)
     frame = _non_negative_frame(frame)
+    if not isinstance(compensate_sdr_preview, bool):
+        raise ValueError("compensate_sdr_preview must be a boolean")
     timeout = _frame_timeout(timeout_seconds)
     target = _new_png_target(output_path)
     started = time.monotonic()
@@ -824,6 +847,8 @@ def save_frame_png(
     app = app_factory()
     host_deadline = started + timeout * _HOST_TOTAL_BUDGET_FRACTION
     settings = _frame_settings(app, composition_id, deadline=host_deadline)
+    if compensate_sdr_preview:
+        _require_supported_sdr_preview(settings)
     total_frames = settings["duration"] / settings["frame_duration"]
     nearest_frame = round(total_frames)
     if math.isclose(total_frames, nearest_frame, rel_tol=1e-9, abs_tol=1e-9):
@@ -853,15 +878,26 @@ def save_frame_png(
         )
         process_deadline = started + timeout
         expected_size = (settings["width"], settings["height"])
-        info: PngInfo = validate_png(
-            raw_bytes, deadline=process_deadline, expected_size=expected_size
-        )
+        clipped: bool | None = None
+        if compensate_sdr_preview:
+            corrected = compensate_sdr_preview_png(
+                raw_bytes, deadline=process_deadline, expected_size=expected_size
+            )
+            info: PngInfo = corrected.info
+            output_bytes = corrected.data
+            clipped = corrected.highlights_clipped
+        else:
+            info = validate_png(raw_bytes, deadline=process_deadline, expected_size=expected_size)
+            output_bytes = raw_bytes
         if (info.width, info.height) != expected_size:
             raise PngFormatError(
                 f"PNG dimensions {info.width}x{info.height} do not match composition "
                 f"{expected_size[0]}x{expected_size[1]}"
             )
         check_deadline(process_deadline)
+        if output_bytes is not raw_bytes:
+            staging.write_bytes(output_bytes)
+            check_deadline(process_deadline)
         _publish_without_overwrite(staging, target)
     finally:
         try:
@@ -877,10 +913,10 @@ def save_frame_png(
         "time_seconds": time_seconds,
         "width": info.width,
         "height": info.height,
-        "bytes": len(raw_bytes),
+        "bytes": len(output_bytes),
         "bits_per_channel": settings["bits_per_channel"],
-        "compensated": False,
-        "highlights_clipped": None,
+        "compensated": compensate_sdr_preview,
+        "highlights_clipped": clipped,
     }
 
 

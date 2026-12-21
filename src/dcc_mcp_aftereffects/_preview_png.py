@@ -228,3 +228,88 @@ def validate_png(
     """Validate a complete PNG once (signature, CRCs, image stream, filters and size)."""
     info, _pixels, _chunks = _decode_png(data, deadline=deadline, expected_size=expected_size)
     return info
+
+
+_COLOR_METADATA_CHUNKS = {
+    b"iCCP",
+    b"sRGB",
+    b"gAMA",
+    b"cHRM",
+    b"cICP",
+    b"mDCv",
+    b"cLLi",
+    b"tRNS",
+}
+
+
+@dataclass(frozen=True)
+class PreviewCompensation:
+    data: bytes
+    info: PngInfo
+    highlights_clipped: bool
+
+
+def compensate_sdr_preview_png(
+    data: bytes,
+    *,
+    deadline: float | None = None,
+    expected_size: tuple[int, int] | None = None,
+) -> PreviewCompensation:
+    """Decode AE's 32 bpc output once and apply x10 / unpremultiply / clamp in 16-bit integer space."""
+    info, pixels, chunk_types = _decode_png(data, deadline=deadline, expected_size=expected_size)
+    if info.bit_depth != 16 or info.color_type != 6:
+        raise PngFormatError(
+            "32 bpc SDR preview compensation requires 16-bit RGBA PNG output; "
+            f"got {info.format_label}"
+        )
+    unsupported_metadata = sorted(
+        kind.decode("ascii", "replace") for kind in chunk_types & _COLOR_METADATA_CHUNKS
+    )
+    if unsupported_metadata:
+        raise PngFormatError(
+            "32 bpc SDR preview compensation only supports untagged saveFrameToPng output; "
+            f"found color metadata: {', '.join(unsupported_metadata)}"
+        )
+
+    corrected = bytearray(len(pixels))
+    clipped = False
+    full_scale = 65535
+    for pixel_index, offset in enumerate(range(0, len(pixels), 8)):
+        if pixel_index % _PROCESSING_CHECK_INTERVAL == 0:
+            check_deadline(deadline)
+        red, green, blue, alpha = struct.unpack_from(">HHHH", pixels, offset)
+        if alpha == 0:
+            struct.pack_into(">HHHH", corrected, offset, 0, 0, 0, 0)
+            continue
+        numerators = (10 * red * full_scale, 10 * green * full_scale, 10 * blue * full_scale)
+        denominator = alpha
+        limit = denominator * full_scale
+        values = []
+        for numerator in numerators:
+            if numerator > limit:
+                clipped = True
+                values.append(full_scale)
+            else:
+                values.append((numerator + denominator // 2) // denominator)
+        struct.pack_into(">HHHH", corrected, offset, values[0], values[1], values[2], alpha)
+
+    row_bytes = info.row_bytes
+    filtered = bytearray(info.height * (row_bytes + 1))
+    for row_index in range(info.height):
+        check_deadline(deadline)
+        source_start = row_index * row_bytes
+        target_start = row_index * (row_bytes + 1)
+        filtered[target_start] = 0
+        filtered[target_start + 1 : target_start + 1 + row_bytes] = corrected[
+            source_start : source_start + row_bytes
+        ]
+    header = struct.pack(">IIBBBBB", info.width, info.height, 16, 6, 0, 0, 0)
+    check_deadline(deadline)
+    encoded = (
+        PNG_SIGNATURE
+        + _chunk(b"IHDR", header)
+        + _chunk(b"IDAT", zlib.compress(bytes(filtered), 6))
+        + _chunk(b"IEND", b"")
+    )
+    check_deadline(deadline)
+    return PreviewCompensation(encoded, info, clipped)

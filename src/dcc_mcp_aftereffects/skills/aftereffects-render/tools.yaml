@@ -85,8 +85,10 @@ tools:
   - name: save_frame_png
     description: >-
       Save one composition frame as a complete, validated PNG using
-      CompItem.saveFrameToPng without the render queue. Refuses an existing
-      target and never overwrites another process's file.
+      CompItem.saveFrameToPng without the render queue. Returns the original
+      output by default; optional SDR preview compensation is explicit and
+      lossy. Refuses an existing target and never overwrites another process's
+      file.
     input_schema:
       type: object
       required: [composition_id, frame, output_path]
@@ -102,6 +104,15 @@ tools:
         output_path:
           type: string
           description: Absolute .png output path that must not already exist.
+        compensate_sdr_preview:
+          type: boolean
+          default: false
+          description: >-
+            Explicit opt-in for 32 bpc SDR preview compensation. Multiplies RGB
+            by 10, unpremultiplies where Alpha is nonzero, clamps to 1.0 and
+            preserves Alpha. Only accepted for the verified 32 bpc, Rec.709
+            Gamma 2.4, non-linearized project configuration. This is lossy
+            preview processing, not a lossless color-managed conversion.
         timeout_seconds:
           type: number
           minimum: 0.1

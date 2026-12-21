@@ -18,6 +18,7 @@ from dcc_mcp_aftereffects._preview_png import (
     PNG_SIGNATURE,
     PngFormatError,
     _decode_png,
+    compensate_sdr_preview_png,
     validate_png,
 )
 
@@ -133,7 +134,14 @@ def test_raw_export_returns_original_bytes_and_budgets_time(tmp_path):
     app, raw = make_app(tmp_path)
     target = tmp_path / "frame.png"
     original_validate = operations.validate_png
-    with mock.patch.object(operations, "validate_png", wraps=original_validate) as validate:
+    with (
+        mock.patch.object(operations, "validate_png", wraps=original_validate) as validate,
+        mock.patch.object(
+            operations,
+            "compensate_sdr_preview_png",
+            side_effect=AssertionError("raw path must not process pixels"),
+        ),
+    ):
         result = operations.save_frame_png(
             14, 0, str(target), timeout_seconds=2.0, app_factory=lambda: app
         )
@@ -565,11 +573,154 @@ def test_decoder_unfilters_each_png_filter_type(filter_type):
     assert validate_png(encoded) == info
 
 
-def test_png_dimensions_must_match_the_composition(tmp_path):
+def _rgba16_values(data):
+    info, pixels, _chunks = _decode_png(data)
+    assert (info.bit_depth, info.color_type) == (16, 6)
+    return [struct.unpack_from(">HHHH", pixels, offset) for offset in range(0, len(pixels), 8)]
+
+
+def test_explicit_sdr_preview_compensation_recovers_premultiplied_output(tmp_path):
+    app, raw = make_app(tmp_path)
+    target = tmp_path / "preview.png"
+    with (
+        mock.patch.object(
+            operations,
+            "validate_png",
+            side_effect=AssertionError("compensation path should decode once"),
+        ) as validate,
+        mock.patch.object(
+            operations, "compensate_sdr_preview_png", wraps=compensate_sdr_preview_png
+        ) as compensate,
+    ):
+        result = operations.save_frame_png(
+            14,
+            0,
+            str(target),
+            compensate_sdr_preview=True,
+            timeout_seconds=2.0,
+            app_factory=lambda: app,
+        )
+    assert validate.call_count == 0
+    assert compensate.call_count == 1
+    assert result["compensated"] is True
+    assert result["highlights_clipped"] is True
+    assert result["bytes"] == len(target.read_bytes())
+    assert target.read_bytes() != PNG16
+    assert _rgba16_values(target.read_bytes()) == [
+        (13110, 32770, 52430, 65535),  # opaque SDR: x10, no alpha division
+        (58979, 26220, 6560, 32768),  # 50% alpha: x10, unpremultiply, keep alpha
+        (65535, 65535, 32770, 65535),  # HDR: clip R/G to white, keep in-range B
+        (0, 0, 0, 0),  # alpha zero: never divide, emit transparent black
+    ]
+    assert len(raw.save_calls) == 1
+
+
+def test_compensation_reports_no_clipping_when_all_channels_are_in_range(tmp_path):
+    in_range = make_png(2, 2, [[(6553, 6000, 5000, 65535)] * 2] * 2)
+    app, _raw = make_app(tmp_path, png_bytes=in_range)
+    target = tmp_path / "in-range.png"
+    result = operations.save_frame_png(
+        14, 0, str(target), compensate_sdr_preview=True, app_factory=lambda: app
+    )
+    assert result["compensated"] is True
+    assert result["highlights_clipped"] is False
+    values = _rgba16_values(target.read_bytes())
+    assert values[0] == (65530, 60000, 50000, 65535)
+
+
+@pytest.mark.parametrize(
+    "bits, working_space, linearized",
+    [
+        (8, "Rec.709 Gamma 2.4", False),
+        (16, "Rec.709 Gamma 2.4", False),
+        (32, "ACEScg", False),
+        (32, "", False),
+        (32, "Rec.709 Gamma 2.4", True),
+    ],
+)
+def test_compensation_rejects_unverified_configurations_before_save(
+    tmp_path, bits, working_space, linearized
+):
+    app, raw = make_app(
+        tmp_path,
+        bits_per_channel=bits,
+        working_space=working_space,
+        linearize_working_space=linearized,
+    )
+    target = tmp_path / "unsupported.png"
+    with pytest.raises(ValueError, match="only supports the verified 32 bpc"):
+        operations.save_frame_png(
+            14, 0, str(target), compensate_sdr_preview=True, app_factory=lambda: app
+        )
+    assert len(raw.calls) == 1 and raw.calls[0]["method"] == "evalExtendScript"
+    assert raw.save_calls == []
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_compensation_flag_must_be_a_boolean(tmp_path):
+    app, raw = make_app(tmp_path)
+    for invalid in (1, "yes", None):
+        with pytest.raises(ValueError, match="must be a boolean"):
+            operations.save_frame_png(
+                14,
+                0,
+                str(tmp_path / "out.png"),
+                compensate_sdr_preview=invalid,
+                app_factory=lambda: app,
+            )
+    assert raw.calls == []
+
+
+@pytest.mark.parametrize(
+    "pixels, kwargs, message",
+    [
+        (
+            [[(10, 20, 30, 40)] * 2] * 2,
+            {"bit_depth": 8, "color_type": 6},
+            "requires 16-bit RGBA",
+        ),
+        (
+            [[(10, 20, 30)] * 2] * 2,
+            {"bit_depth": 16, "color_type": 2},
+            "requires 16-bit RGBA",
+        ),
+    ],
+)
+def test_compensation_rejects_png_layouts_other_than_16bit_rgba(tmp_path, pixels, kwargs, message):
+    app, _raw = make_app(tmp_path, png_bytes=make_png(2, 2, pixels, **kwargs))
+    target = tmp_path / "wrong-layout.png"
+    with pytest.raises(PngFormatError, match=message):
+        operations.save_frame_png(
+            14, 0, str(target), compensate_sdr_preview=True, app_factory=lambda: app
+        )
+    assert not target.exists()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_compensation_rejects_embedded_color_metadata(tmp_path):
+    insert_at = 8 + 12 + 13  # signature + IHDR chunk + IHDR body/type/length
+    with_gamma = (
+        PNG16[:insert_at] + png_chunk(b"gAMA", struct.pack(">I", 45455)) + PNG16[insert_at:]
+    )
+    assert validate_png(with_gamma).bit_depth == 16
+    app, _raw = make_app(tmp_path, png_bytes=with_gamma)
+    target = tmp_path / "tagged.png"
+    with pytest.raises(PngFormatError, match="color metadata: gAMA"):
+        operations.save_frame_png(
+            14, 0, str(target), compensate_sdr_preview=True, app_factory=lambda: app
+        )
+    assert not target.exists()
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("compensate", [False, True])
+def test_png_dimensions_must_match_the_composition(tmp_path, compensate):
     app, _raw = make_app(tmp_path, width=3, height=2)
     target = tmp_path / "wrong-size.png"
     with pytest.raises(PngFormatError, match="do not match composition 3x2"):
-        operations.save_frame_png(14, 0, str(target), app_factory=lambda: app)
+        operations.save_frame_png(
+            14, 0, str(target), compensate_sdr_preview=compensate, app_factory=lambda: app
+        )
     assert not target.exists()
     assert list(tmp_path.iterdir()) == []
 
@@ -587,6 +738,16 @@ def test_validate_png_rejects_trailing_bytes_and_bad_compressed_stream():
     )
     with pytest.raises(PngFormatError, match="does not match its dimensions"):
         validate_png(invalid)
+
+
+def test_compensation_rejects_invalid_png_before_touching_stage(tmp_path):
+    with pytest.raises(PngFormatError):
+        compensate_sdr_preview_png(b"not a png")
+    with pytest.raises(PngFormatError, match="16-bit RGBA"):
+        compensate_sdr_preview_png(
+            make_png(2, 2, [[(1, 2, 3, 4)] * 2] * 2, bit_depth=8, color_type=6)
+        )
+    assert not tmp_path.exists() or list(tmp_path.iterdir()) == []
 
 
 def test_processing_overrun_fails_without_publishing(tmp_path):
@@ -613,10 +774,12 @@ def test_processing_overrun_fails_without_publishing(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
-def test_expired_processing_deadline_stops_validation(tmp_path):
+def test_expired_processing_deadline_stops_both_validation_modes(tmp_path):
     expired = time.monotonic() - 0.001
     with pytest.raises(TimeoutError, match="time budget"):
         validate_png(PNG16, deadline=expired)
+    with pytest.raises(TimeoutError, match="time budget"):
+        compensate_sdr_preview_png(PNG16, deadline=expired)
     assert list(tmp_path.iterdir()) == []
 
 
@@ -649,17 +812,19 @@ def test_decoder_rejects_huge_declared_dimensions_as_png_format_error():
 
 
 @pytest.mark.parametrize("missing", ["absent", "none", "host_error"])
-def test_raw_export_rejects_missing_or_invalid_linearize_metadata_before_save(tmp_path, missing):
-    app, raw = make_app(tmp_path)
+def test_compensation_rejects_missing_or_invalid_linearize_metadata_before_save(tmp_path, missing):
+    app, dom = make_app(tmp_path)
     if missing == "absent":
-        raw.settings.pop("linearizeWorkingSpace")
+        dom.settings.pop("linearizeWorkingSpace")
     elif missing == "none":
-        raw.settings["linearizeWorkingSpace"] = None
+        dom.settings["linearizeWorkingSpace"] = None
     else:
-        raw.settings["linearizeWorkingSpace"] = {"$adobepyError": "could not read property"}
+        dom.settings["linearizeWorkingSpace"] = {"$adobepyError": "could not read property"}
     target = tmp_path / "invalid-metadata.png"
     with pytest.raises(HostScriptError, match="invalid linearizeWorkingSpace"):
-        operations.save_frame_png(14, 0, str(target), app_factory=lambda: app)
-    assert raw.save_calls == []
+        operations.save_frame_png(
+            14, 0, str(target), compensate_sdr_preview=True, app_factory=lambda: app
+        )
+    assert dom.save_calls == []
     assert not target.exists()
     assert list(tmp_path.iterdir()) == []
