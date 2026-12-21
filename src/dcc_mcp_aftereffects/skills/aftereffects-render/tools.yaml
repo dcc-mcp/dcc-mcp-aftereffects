@@ -82,3 +82,38 @@ tools:
     affinity: any
     timeout_hint_secs: 60
     source_file: scripts/configure_output_module.py
+  - name: save_frame_png
+    description: >-
+      Save one composition frame as a complete, validated PNG using
+      CompItem.saveFrameToPng without the render queue. Refuses an existing
+      target and never overwrites another process's file.
+    input_schema:
+      type: object
+      required: [composition_id, frame, output_path]
+      properties:
+        composition_id:
+          type: integer
+          minimum: 1
+          description: Exact project item ID of the composition.
+        frame:
+          type: integer
+          minimum: 0
+          description: Zero-based frame offset from composition time zero.
+        output_path:
+          type: string
+          description: Absolute .png output path that must not already exist.
+        timeout_seconds:
+          type: number
+          minimum: 0.1
+          maximum: 120
+          default: 30
+          description: >-
+            End-to-end export budget in seconds. Time is reserved for the host
+            call, file validation and optional image processing.
+    read_only: false
+    destructive: false
+    idempotent: false
+    execution: sync
+    affinity: any
+    timeout_hint_secs: 180
+    source_file: scripts/save_frame_png.py

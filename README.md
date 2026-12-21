@@ -153,7 +153,8 @@ connection capability, and readiness stays fail-closed.
 - `aftereffects-layers`: inspect compositions, layers, effects, masks, and text;
   create text/solid/footage layers; edit text, transforms, keyframes, and order.
 - `aftereffects-render`: inspect and control the render queue, queue
-  compositions, and configure render settings and output modules.
+  compositions, configure render settings and output modules, and save one
+  verified preview frame as PNG without using the queue.
 - `aftereffects-advanced`: structured access to the complete official object
   model. Raw ExtendScript is an explicit destructive fallback, not the primary
   API.
