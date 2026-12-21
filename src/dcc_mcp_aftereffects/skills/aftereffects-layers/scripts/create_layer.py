@@ -6,7 +6,7 @@ from dcc_mcp_aftereffects.operations import create_layer
 
 @skill_entry
 def main(**kwargs):
-    return action_result("After Effects layer created.", create_layer, **kwargs)
+    return action_result("After Effects layer created.", lambda: create_layer(**kwargs))
 
 
 if __name__ == "__main__":

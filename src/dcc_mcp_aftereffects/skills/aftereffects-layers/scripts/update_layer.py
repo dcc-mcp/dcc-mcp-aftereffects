@@ -6,7 +6,7 @@ from dcc_mcp_aftereffects.operations import update_layer
 
 @skill_entry
 def main(**kwargs):
-    return action_result("After Effects layer updated.", update_layer, **kwargs)
+    return action_result("After Effects layer updated.", lambda: update_layer(**kwargs))
 
 
 if __name__ == "__main__":
