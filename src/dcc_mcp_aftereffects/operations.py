@@ -2,12 +2,25 @@
 
 from __future__ import annotations
 
+import math
+import os
+import time
+import uuid
 from pathlib import Path
 from typing import Any, Iterable
 
 from adobe.after_effects import AfterEffects
 from adobe.core.dom import DomObject
 from adobe.core.errors import HostScriptError
+
+from ._preview_png import (
+    PngFormatError,
+    PngInfo,
+    check_deadline,
+    compensate_sdr_preview_png,
+    png_file_looks_finished,
+    validate_png,
+)
 
 TOOL_NAMESPACE_COVERAGE = {
     "app": ("open_project",),
@@ -21,7 +34,7 @@ TOOL_NAMESPACE_COVERAGE = {
     "renderQueueItem": ("configure_render_queue_item",),
     "outputModule": ("configure_output_module",),
     "dom": ("official_dom",),
-    "raw": ("evaluate_extend_script",),
+    "raw": ("evaluate_extend_script", "save_frame_png"),
 }
 
 
@@ -624,6 +637,323 @@ def evaluate_extend_script(
     return {"result": result}
 
 
+_DEFAULT_FRAME_TIMEOUT_SECONDS = 30.0
+_MAX_FRAME_TIMEOUT_SECONDS = 120.0
+_HOST_TOTAL_BUDGET_FRACTION = 0.5
+_FILE_WAIT_BUDGET_FRACTION = 0.75
+_PNG_POLL_INTERVAL_SECONDS = 0.05
+_STALE_SWEEP_TIMEOUT_MS = 2000
+_PUBLISH_WITH_WINDOWS_RENAME = os.name == "nt"
+_SDR_PREVIEW_BITS_PER_CHANNEL = 32
+_SDR_PREVIEW_WORKING_SPACE = "Rec.709 Gamma 2.4"
+
+# Both calls are fixed, argument-only ExtendScript. Avoiding structured DOM here makes repeated
+# exports independent of host DOM reference lifetime after project open/reopen and never enters
+# the undo-group wrapper used by DomNamespace.construct.
+_READ_FRAME_SETTINGS_SCRIPT = """(function (compId) {
+  var project = app.project;
+  if (!project) throw new Error("After Effects has no active project");
+  var comp = project.itemByID(compId);
+  if (!comp) throw new Error("After Effects composition was not found: " + compId);
+  if (typeof comp.numLayers !== "number" || typeof comp.frameDuration !== "number") {
+    throw new Error("After Effects item is not a composition: " + compId);
+  }
+  return {
+    bitsPerChannel: Number(project.bitsPerChannel),
+    workingSpace: String(project.workingSpace || ""),
+    linearizeWorkingSpace: Boolean(project.linearizeWorkingSpace),
+    frameDuration: Number(comp.frameDuration),
+    duration: Number(comp.duration),
+    width: Number(comp.width),
+    height: Number(comp.height)
+  };
+})(arguments[0])"""
+
+_SAVE_FRAME_PNG_SCRIPT = """(function (compId, timeSeconds, outputPath) {
+  var project = app.project;
+  if (!project) throw new Error("After Effects has no active project");
+  var comp = project.itemByID(compId);
+  if (!comp) throw new Error("After Effects composition was not found: " + compId);
+  if (typeof comp.saveFrameToPng !== "function") {
+    throw new Error("After Effects CompItem.saveFrameToPng is unavailable");
+  }
+  comp.saveFrameToPng(timeSeconds, new File(outputPath));
+})(arguments[0], arguments[1], arguments[2])"""
+
+
+def _frame_timeout(value: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("timeout_seconds must be a finite number")
+    seconds = float(value)
+    if not math.isfinite(seconds) or seconds <= 0 or seconds > _MAX_FRAME_TIMEOUT_SECONDS:
+        raise ValueError(f"timeout_seconds must be within (0, {_MAX_FRAME_TIMEOUT_SECONDS:g}]")
+    return seconds
+
+
+def _non_negative_frame(value: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError("frame must be a non-negative integer")
+    return value
+
+
+def _composition_id(value: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError("composition_id must be a positive integer item ID")
+    return value
+
+
+def _new_png_target(value: str) -> Path:
+    target = Path(value).expanduser()
+    if not target.is_absolute():
+        raise ValueError(f"Expected an absolute output path: {value}")
+    if target.suffix.lower() != ".png":
+        raise ValueError(f"Expected a .png output path: {value}")
+    if not target.parent.is_dir():
+        raise FileNotFoundError(f"Output directory does not exist: {target.parent}")
+    if os.path.lexists(target):
+        raise FileExistsError(f"Output path already exists; refusing to overwrite: {target}")
+    return target
+
+
+def _new_stage_path(target: Path) -> Path:
+    for _ in range(10):
+        candidate = target.with_name(f".ae3.{uuid.uuid4().hex}.tmp.png")
+        if not os.path.lexists(candidate):
+            return candidate
+    raise RuntimeError(f"Unable to allocate a staging path next to {target}")
+
+
+def _unlink_stale_staging(path: Path, *, grace_seconds: float) -> None:
+    """Remove a leftover export stage once it is old enough to be abandoned."""
+    now = time.time()
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return
+    except OSError:
+        return
+    if now - stat.st_mtime < grace_seconds:
+        return
+    try:
+        path.unlink()
+    except OSError:
+        pass
+
+
+def _sweep_stale_staging(target: Path, *, grace_seconds: float) -> None:
+    """Clean up abandoned `.ae3.*.tmp.png` stages from past timed-out exports."""
+    prefix = ".ae3."
+    suffix = ".tmp.png"
+    try:
+        entries = list(target.parent.iterdir())
+    except OSError:
+        return
+    for entry in entries:
+        name = entry.name
+        if not (name.startswith(prefix) and name.endswith(suffix)):
+            continue
+        token = name[len(prefix) : -len(suffix)]
+        if not token or any(char not in "0123456789abcdef" for char in token):
+            continue
+        _unlink_stale_staging(entry, grace_seconds=grace_seconds)
+
+
+def _host_timeout_ms(deadline: float) -> int:
+    check_deadline(deadline)
+    remaining = deadline - time.monotonic()
+    return max(1, int(remaining * 1000))
+
+
+def _frame_settings(app: Any, composition_id: int, *, deadline: float) -> dict[str, Any]:
+    value = app.raw.eval_extend_script(
+        _READ_FRAME_SETTINGS_SCRIPT, composition_id, timeout_ms=_host_timeout_ms(deadline)
+    )
+    if not isinstance(value, dict):
+        raise HostScriptError("After Effects returned no frame export settings")
+    try:
+        bits = int(value["bitsPerChannel"])
+        frame_duration = float(value["frameDuration"])
+        duration = float(value["duration"])
+        width = int(value["width"])
+        height = int(value["height"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HostScriptError("After Effects returned invalid frame export settings") from exc
+    linearize_working_space = value.get("linearizeWorkingSpace")
+    if type(linearize_working_space) is not bool:
+        raise HostScriptError("After Effects returned invalid linearizeWorkingSpace metadata")
+    if not math.isfinite(frame_duration) or frame_duration <= 0:
+        raise HostScriptError("After Effects returned an invalid composition frame duration")
+    if not math.isfinite(duration) or duration <= 0:
+        raise HostScriptError("After Effects returned an invalid composition duration")
+    if width <= 0 or height <= 0:
+        raise HostScriptError("After Effects returned invalid composition dimensions")
+    return {
+        "bits_per_channel": bits,
+        "working_space": str(value.get("workingSpace") or ""),
+        "linearize_working_space": linearize_working_space,
+        "frame_duration": frame_duration,
+        "duration": duration,
+        "width": width,
+        "height": height,
+    }
+
+
+def _require_supported_sdr_preview(settings: dict[str, Any]) -> None:
+    if (
+        settings["bits_per_channel"] == _SDR_PREVIEW_BITS_PER_CHANNEL
+        and settings["working_space"] == _SDR_PREVIEW_WORKING_SPACE
+        and settings["linearize_working_space"] is False
+    ):
+        return
+    raise ValueError(
+        "compensate_sdr_preview only supports the verified 32 bpc, "
+        f"{_SDR_PREVIEW_WORKING_SPACE!r}, non-linearized configuration; project has "
+        f"bitsPerChannel={settings['bits_per_channel']}, "
+        f"workingSpace={settings['working_space']!r}, "
+        f"linearizeWorkingSpace={settings['linearize_working_space']}. "
+        "Omit compensate_sdr_preview to export the original PNG."
+    )
+
+
+def _wait_for_finished_png(path: Path, *, deadline: float, poll_interval: float) -> bytes:
+    """Wait for a stable PNG end marker without repeatedly decoding the whole image."""
+    previous: tuple[int, int] | None = None
+    last_error: OSError | None = None
+    while True:
+        try:
+            if png_file_looks_finished(path):
+                status = path.stat()
+                fingerprint = (status.st_size, status.st_mtime_ns)
+                if fingerprint == previous:
+                    return path.read_bytes()
+                previous = fingerprint
+            else:
+                previous = None
+        except OSError as exc:
+            previous = None
+            last_error = exc
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            detail = f": {last_error}" if last_error else ""
+            raise TimeoutError(
+                f"Timed out waiting for a complete PNG in the export staging file{detail}"
+            )
+        time.sleep(min(poll_interval, remaining))
+
+
+def _publish_without_overwrite(staging: Path, target: Path) -> None:
+    """Atomically publish a finished stage without ever replacing an existing path."""
+    try:
+        if _PUBLISH_WITH_WINDOWS_RENAME:
+            # Windows os.rename refuses to replace an existing destination and exposes the
+            # completed file atomically. POSIX rename may overwrite, so it is not used there.
+            os.rename(staging, target)
+        else:
+            # A hard link publishes the fully written staging inode without replacing a target.
+            os.link(staging, target)
+    except FileExistsError:
+        raise FileExistsError(
+            f"Output path already exists; refusing to overwrite: {target}"
+        ) from None
+    except OSError as exc:
+        detail = exc.strerror or str(exc)
+        raise OSError(
+            exc.errno, f"Atomic PNG publish without overwriting failed for {target}: {detail}"
+        ) from exc
+
+
+def save_frame_png(
+    composition_id: int,
+    frame: int,
+    output_path: str,
+    *,
+    compensate_sdr_preview: bool = False,
+    timeout_seconds: float = _DEFAULT_FRAME_TIMEOUT_SECONDS,
+    app_factory=AfterEffects,
+) -> dict[str, Any]:
+    """Export one zero-based frame as a complete PNG; opt in only for lossy SDR preview compensation."""
+    composition_id = _composition_id(composition_id)
+    frame = _non_negative_frame(frame)
+    if not isinstance(compensate_sdr_preview, bool):
+        raise ValueError("compensate_sdr_preview must be a boolean")
+    timeout = _frame_timeout(timeout_seconds)
+    target = _new_png_target(output_path)
+    started = time.monotonic()
+
+    app = app_factory()
+    host_deadline = started + timeout * _HOST_TOTAL_BUDGET_FRACTION
+    settings = _frame_settings(app, composition_id, deadline=host_deadline)
+    if compensate_sdr_preview:
+        _require_supported_sdr_preview(settings)
+    total_frames = settings["duration"] / settings["frame_duration"]
+    nearest_frame = round(total_frames)
+    if math.isclose(total_frames, nearest_frame, rel_tol=1e-9, abs_tol=1e-9):
+        frame_count = nearest_frame
+    else:
+        frame_count = math.ceil(total_frames)
+    if frame >= frame_count:
+        raise ValueError(
+            f"frame {frame} is outside the composition duration ({settings['duration']:g} s)"
+        )
+    time_seconds = frame * settings["frame_duration"]
+
+    _sweep_stale_staging(target, grace_seconds=timeout * _FILE_WAIT_BUDGET_FRACTION)
+    staging = _new_stage_path(target)
+    try:
+        app.raw.eval_extend_script(
+            _SAVE_FRAME_PNG_SCRIPT,
+            composition_id,
+            time_seconds,
+            str(staging),
+            timeout_ms=_host_timeout_ms(host_deadline),
+        )
+        deadline = started + timeout * _FILE_WAIT_BUDGET_FRACTION
+        raw_bytes = _wait_for_finished_png(
+            staging,
+            deadline=deadline,
+            poll_interval=_PNG_POLL_INTERVAL_SECONDS,
+        )
+        process_deadline = started + timeout
+        expected_size = (settings["width"], settings["height"])
+        clipped: bool | None = None
+        if compensate_sdr_preview:
+            corrected = compensate_sdr_preview_png(
+                raw_bytes, deadline=process_deadline, expected_size=expected_size
+            )
+            info: PngInfo = corrected.info
+            output_bytes = corrected.data
+            clipped = corrected.highlights_clipped
+        else:
+            info = validate_png(raw_bytes, deadline=process_deadline, expected_size=expected_size)
+            output_bytes = raw_bytes
+        if (info.width, info.height) != expected_size:
+            raise PngFormatError(
+                f"PNG dimensions {info.width}x{info.height} do not match composition "
+                f"{expected_size[0]}x{expected_size[1]}"
+            )
+        check_deadline(process_deadline)
+        if output_bytes is not raw_bytes:
+            staging.write_bytes(output_bytes)
+            check_deadline(process_deadline)
+        _publish_without_overwrite(staging, target)
+    finally:
+        _unlink_stale_staging(staging, grace_seconds=0.0)
+
+    return {
+        "saved": True,
+        "output_path": str(target),
+        "composition_id": composition_id,
+        "frame": frame,
+        "time_seconds": time_seconds,
+        "width": info.width,
+        "height": info.height,
+        "bytes": len(output_bytes),
+        "bits_per_channel": settings["bits_per_channel"],
+        "compensated": compensate_sdr_preview,
+        "highlights_clipped": clipped,
+    }
+
+
 __all__ = [
     "TOOL_NAMESPACE_COVERAGE",
     "configure_output_module",
@@ -641,6 +971,7 @@ __all__ = [
     "official_dom",
     "open_project",
     "queue_composition",
+    "save_frame_png",
     "save_project",
     "update_layer",
 ]
