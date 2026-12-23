@@ -7,7 +7,7 @@ from dcc_mcp_aftereffects.operations import configure_render_queue_item
 @skill_entry
 def main(**kwargs):
     return action_result(
-        "After Effects render queue item configured.", configure_render_queue_item, **kwargs
+        "After Effects render queue item configured.", lambda: configure_render_queue_item(**kwargs)
     )
 
 

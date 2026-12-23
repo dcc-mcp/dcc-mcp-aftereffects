@@ -131,7 +131,9 @@ def create_motion_intro(
 
 @skill_entry
 def main(**kwargs):
-    return action_result("After Effects motion intro rendered.", create_motion_intro, **kwargs)
+    return action_result(
+        "After Effects motion intro rendered.", lambda: create_motion_intro(**kwargs)
+    )
 
 
 if __name__ == "__main__":

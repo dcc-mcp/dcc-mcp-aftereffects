@@ -6,7 +6,9 @@ from dcc_mcp_aftereffects.operations import inspect_render_queue
 
 @skill_entry
 def main(**kwargs):
-    return action_result("After Effects render queue inspected.", inspect_render_queue, **kwargs)
+    return action_result(
+        "After Effects render queue inspected.", lambda: inspect_render_queue(**kwargs)
+    )
 
 
 if __name__ == "__main__":

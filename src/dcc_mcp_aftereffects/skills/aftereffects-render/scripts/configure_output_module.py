@@ -7,7 +7,7 @@ from dcc_mcp_aftereffects.operations import configure_output_module
 @skill_entry
 def main(**kwargs):
     return action_result(
-        "After Effects output module configured.", configure_output_module, **kwargs
+        "After Effects output module configured.", lambda: configure_output_module(**kwargs)
     )
 
 
