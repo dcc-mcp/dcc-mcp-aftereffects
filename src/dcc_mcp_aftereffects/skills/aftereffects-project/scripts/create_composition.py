@@ -6,7 +6,7 @@ from dcc_mcp_aftereffects.operations import create_composition
 
 @skill_entry
 def main(**kwargs):
-    return action_result("After Effects composition created.", create_composition, **kwargs)
+    return action_result("After Effects composition created.", lambda: create_composition(**kwargs))
 
 
 if __name__ == "__main__":

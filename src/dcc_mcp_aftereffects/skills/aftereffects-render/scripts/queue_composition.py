@@ -6,7 +6,7 @@ from dcc_mcp_aftereffects.operations import queue_composition
 
 @skill_entry
 def main(**kwargs):
-    return action_result("After Effects composition queued.", queue_composition, **kwargs)
+    return action_result("After Effects composition queued.", lambda: queue_composition(**kwargs))
 
 
 if __name__ == "__main__":

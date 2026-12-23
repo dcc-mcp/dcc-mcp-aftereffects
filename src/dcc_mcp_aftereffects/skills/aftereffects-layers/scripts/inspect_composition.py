@@ -6,7 +6,9 @@ from dcc_mcp_aftereffects.operations import inspect_composition
 
 @skill_entry
 def main(**kwargs):
-    return action_result("After Effects composition inspected.", inspect_composition, **kwargs)
+    return action_result(
+        "After Effects composition inspected.", lambda: inspect_composition(**kwargs)
+    )
 
 
 if __name__ == "__main__":

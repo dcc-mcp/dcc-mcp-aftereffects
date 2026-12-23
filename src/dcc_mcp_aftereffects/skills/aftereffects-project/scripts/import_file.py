@@ -6,7 +6,7 @@ from dcc_mcp_aftereffects.operations import import_file
 
 @skill_entry
 def main(**kwargs):
-    return action_result("File imported into After Effects.", import_file, **kwargs)
+    return action_result("File imported into After Effects.", lambda: import_file(**kwargs))
 
 
 if __name__ == "__main__":

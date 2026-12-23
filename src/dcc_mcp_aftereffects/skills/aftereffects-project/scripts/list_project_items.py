@@ -6,7 +6,9 @@ from dcc_mcp_aftereffects.operations import list_project_items
 
 @skill_entry
 def main(**kwargs):
-    return action_result("After Effects project items listed.", list_project_items, **kwargs)
+    return action_result(
+        "After Effects project items listed.", lambda: list_project_items(**kwargs)
+    )
 
 
 if __name__ == "__main__":

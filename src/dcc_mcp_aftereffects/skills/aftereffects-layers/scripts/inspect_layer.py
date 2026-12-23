@@ -6,7 +6,7 @@ from dcc_mcp_aftereffects.operations import inspect_layer
 
 @skill_entry
 def main(**kwargs):
-    return action_result("After Effects layer inspected.", inspect_layer, **kwargs)
+    return action_result("After Effects layer inspected.", lambda: inspect_layer(**kwargs))
 
 
 if __name__ == "__main__":

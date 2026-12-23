@@ -6,7 +6,7 @@ from dcc_mcp_aftereffects.operations import open_project
 
 @skill_entry
 def main(**kwargs):
-    return action_result("After Effects project opened.", open_project, **kwargs)
+    return action_result("After Effects project opened.", lambda: open_project(**kwargs))
 
 
 if __name__ == "__main__":
