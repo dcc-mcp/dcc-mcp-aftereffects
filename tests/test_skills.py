@@ -107,3 +107,36 @@ def test_motion_intro_uses_typed_template_workflow(tmp_path):
     with mock.patch.object(module, "AfterEffects", return_value=app):
         with pytest.raises(module.HostScriptError, match="render produced no output"):
             module.create_motion_intro(str(template), str(project_path), str(output_path))
+
+
+def test_save_frame_png_entrypoint_forwards_kwargs_without_leaking_context():
+    path = (
+        Path(__file__).parents[1]
+        / "src"
+        / "dcc_mcp_aftereffects"
+        / "skills"
+        / "aftereffects-render"
+        / "scripts"
+        / "save_frame_png.py"
+    )
+    spec = importlib.util.spec_from_file_location("save_frame_png_script", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    operation = mock.create_autospec(
+        module.save_frame_png, spec_set=True, return_value={"saved": True}
+    )
+    with mock.patch.object(module, "save_frame_png", operation):
+        result = module.main(
+            composition_id=14,
+            frame=24,
+            output_path="C:/renders/frame.png",
+            timeout_seconds=12.5,
+        )
+    assert result["success"] is True
+    assert result["context"] == {"saved": True}
+    operation.assert_called_once_with(
+        composition_id=14,
+        frame=24,
+        output_path="C:/renders/frame.png",
+        timeout_seconds=12.5,
+    )
