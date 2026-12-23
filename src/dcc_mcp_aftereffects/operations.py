@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import os
+import tempfile
 import time
-import uuid
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -676,7 +677,9 @@ _SAVE_FRAME_PNG_SCRIPT = """(function (compId, timeSeconds, outputPath) {
   if (typeof comp.saveFrameToPng !== "function") {
     throw new Error("After Effects CompItem.saveFrameToPng is unavailable");
   }
-  comp.saveFrameToPng(timeSeconds, new File(outputPath));
+  var output = new File(outputPath);
+  if (!output.parent.exists) throw new Error("Frame export staging directory no longer exists");
+  comp.saveFrameToPng(timeSeconds, output);
 })(arguments[0], arguments[1], arguments[2])"""
 
 
@@ -714,12 +717,19 @@ def _new_png_target(value: str) -> Path:
     return target
 
 
-def _new_stage_path(target: Path) -> Path:
-    for _ in range(10):
-        candidate = target.with_name(f".{target.stem}.{uuid.uuid4().hex}.ae3.tmp.png")
-        if not os.path.lexists(candidate):
-            return candidate
-    raise RuntimeError(f"Unable to allocate a staging path next to {target}")
+def _cleanup_frame_stage(staging: Path) -> None:
+    # Removing the private directory also prevents a late native writer from
+    # creating its PNG after timeout. Windows may briefly lock an open file.
+    for delay in (0.02, 0.05, 0.1, 0.2, 0):
+        try:
+            staging.unlink(missing_ok=True)
+            staging.parent.rmdir()
+            return
+        except OSError as exc:
+            if not delay:
+                logging.getLogger(__name__).warning("Could not clean up frame export: %s", exc)
+                return
+            time.sleep(delay)
 
 
 def _host_timeout_ms(deadline: float) -> int:
@@ -861,7 +871,7 @@ def save_frame_png(
         )
     time_seconds = frame * settings["frame_duration"]
 
-    staging = _new_stage_path(target)
+    staging = Path(tempfile.mkdtemp(dir=target.parent, prefix=".ae3-")) / "frame.png"
     try:
         app.raw.eval_extend_script(
             _SAVE_FRAME_PNG_SCRIPT,
@@ -900,10 +910,7 @@ def save_frame_png(
             check_deadline(process_deadline)
         _publish_without_overwrite(staging, target)
     finally:
-        try:
-            staging.unlink(missing_ok=True)
-        except OSError:
-            pass
+        _cleanup_frame_stage(staging)
 
     return {
         "saved": True,

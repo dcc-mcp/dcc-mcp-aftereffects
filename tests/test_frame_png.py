@@ -173,12 +173,13 @@ def test_raw_export_returns_original_bytes_and_budgets_time(tmp_path):
     assert raw.calls[1] is saved_call
     assert saved_call["args"][:2] == (14, 0.0)
     staging = Path(raw.saved_paths[0])
-    assert staging != target and staging.parent == target.parent
+    assert staging.parent.parent == target.parent
     assert staging.name.endswith(".png")
-    assert not staging.exists()
+    assert not staging.parent.exists()
     assert list(tmp_path.iterdir()) == [target]
     assert "new File(outputPath)" in saved_call["source"]
-    assert "saveFrameToPng(timeSeconds" in saved_call["source"]
+    source = saved_call["source"]
+    assert source.index("!output.parent.exists") < source.index("comp.saveFrameToPng(timeSeconds")
 
 
 def test_default_raw_mode_preserves_unsupported_color_projects_and_byte_values(tmp_path):
@@ -238,6 +239,41 @@ def test_timeout_on_partial_file_leaves_no_target_or_stage(tmp_path):
         operations.save_frame_png(14, 0, str(target), timeout_seconds=0.2, app_factory=lambda: app)
     assert time.monotonic() - started < 1.0
     assert not target.exists()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_late_writer_cannot_leave_png_after_timeout(tmp_path):
+    app, raw = make_app(tmp_path, on_save=lambda *args, **kwargs: None)
+    target = tmp_path / "late.png"
+    with pytest.raises(TimeoutError, match="Timed out waiting"):
+        operations.save_frame_png(14, 0, str(target), timeout_seconds=0.2, app_factory=lambda: app)
+
+    # The host only tries to create the file after the operation has returned.
+    with pytest.raises(FileNotFoundError):
+        Path(raw.saved_paths[0]).write_bytes(PNG16)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_cleanup_retries_a_briefly_locked_png(tmp_path, monkeypatch):
+    def interrupted_export(composition_id, time_seconds, output_path, *, timeout_ms=None):
+        Path(output_path).write_bytes(PNG_SIGNATURE)
+        raise TimeoutError("host timeout")
+
+    app, _raw = make_app(tmp_path, on_save=interrupted_export)
+    unlink = Path.unlink
+    attempts = 0
+
+    def briefly_locked(path, **kwargs):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise PermissionError("still open")
+        return unlink(path, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", briefly_locked)
+    with pytest.raises(TimeoutError, match="host timeout"):
+        operations.save_frame_png(14, 0, str(tmp_path / "locked.png"), app_factory=lambda: app)
+    assert attempts == 2
     assert list(tmp_path.iterdir()) == []
 
 
