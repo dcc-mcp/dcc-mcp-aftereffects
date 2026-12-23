@@ -33,7 +33,7 @@ tools:
     timeout_hint_secs: 60
     source_file: scripts/save_project.py
   - name: create_motion_intro
-    description: Open an AE template, apply title text, background footage, and optional audio, save a project copy, and render it.
+    description: Open an AE template, apply title text, background footage, and optional audio, save a project copy, and render it. Refuses to overwrite the template or an existing output path; project_path and output_path must differ.
     input_schema:
       type: object
       required: [template_path, project_path, output_path]
