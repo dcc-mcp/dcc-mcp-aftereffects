@@ -1,4 +1,6 @@
+import hashlib
 import importlib.util
+import os
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -49,6 +51,66 @@ def test_project_skills_use_typed_aftereffects_facade(tmp_path):
     project.save.assert_called_once_with(str(tmp_path / "intro.aep"))
 
 
+class _MotionIntroQueue:
+    def __init__(
+        self, output_path, *, status="3019", rendering=False, write_output=True, item_index=1
+    ):
+        self.output_path = Path(output_path)
+        self.item = SimpleNamespace(index=item_index, status=status)
+        self.other_items = []
+        self.rendering = rendering
+        self.write_output = write_output
+        self.render_calls = []
+
+    def render(self, **kwargs):
+        self.render_calls.append(kwargs)
+        if self.write_output:
+            self.output_path.write_bytes(b"mov")
+        return self
+
+    def get_item_by_index(self, index):
+        items = list(self.other_items)
+        if self.item is not None:
+            items.append(self.item)
+        return next((item for item in items if item.index == index), None)
+
+
+def _motion_intro_stub(
+    tmp_path, *, status="3019", rendering=False, write_output=True, item_index=1
+):
+    template = tmp_path / "template.aep"
+    template.write_bytes(b"aep")
+    project_path = tmp_path / "result.aep"
+    output_path = tmp_path / "result.mov"
+    queue = _MotionIntroQueue(
+        output_path,
+        status=status,
+        rendering=rendering,
+        write_output=write_output,
+        item_index=item_index,
+    )
+    title = SimpleNamespace(set_keyframes=mock.Mock())
+    subtitle = SimpleNamespace()
+    output_module = SimpleNamespace(set_output_path=mock.Mock())
+    render_item = SimpleNamespace(
+        index=item_index, output_module=mock.Mock(return_value=output_module)
+    )
+    composition = SimpleNamespace(
+        name="Intro",
+        layers=[],
+        add_text_layer=mock.Mock(side_effect=[title, subtitle]),
+        add_to_render_queue=mock.Mock(return_value=render_item),
+    )
+    project = SimpleNamespace(
+        compositions=[composition],
+        save=mock.Mock(),
+        import_file=mock.Mock(),
+        render_queue=queue,
+    )
+    app = SimpleNamespace(open_project=mock.Mock(return_value=project), render_queue=queue)
+    return template, project_path, output_path, queue, app
+
+
 def test_motion_intro_uses_typed_template_workflow(tmp_path):
     template = tmp_path / "template.aep"
     footage = tmp_path / "background.mp4"
@@ -61,7 +123,7 @@ def test_motion_intro_uses_typed_template_workflow(tmp_path):
     )
     subtitle = SimpleNamespace(source_text=object(), set_source_text=mock.Mock())
     output_module = SimpleNamespace(set_output_path=mock.Mock())
-    render_item = SimpleNamespace(output_module=mock.Mock(return_value=output_module))
+    render_item = SimpleNamespace(index=1, output_module=mock.Mock(return_value=output_module))
     background_layer = SimpleNamespace(move_to_end=mock.Mock())
     composition = SimpleNamespace(
         name="Intro",
@@ -71,18 +133,16 @@ def test_motion_intro_uses_typed_template_workflow(tmp_path):
     )
     project_path = tmp_path / "result.aep"
     output_path = tmp_path / "result.mov"
-    render_queue = SimpleNamespace(
-        render=mock.Mock(side_effect=lambda: output_path.write_bytes(b"mov"))
-    )
+    queue = _MotionIntroQueue(output_path)
     project = SimpleNamespace(
         compositions=[composition],
         import_file=mock.Mock(return_value=SimpleNamespace()),
         save=mock.Mock(),
-        render_queue=render_queue,
+        render_queue=queue,
     )
-    app = SimpleNamespace(open_project=mock.Mock(return_value=project))
+    app = SimpleNamespace(open_project=mock.Mock(return_value=project), render_queue=queue)
     module = load_script("create_motion_intro")
-    with mock.patch.object(module, "AfterEffects", return_value=app):
+    with mock.patch.object(module, "AfterEffects", return_value=app) as factory:
         result = module.create_motion_intro(
             str(template),
             str(project_path),
@@ -90,6 +150,8 @@ def test_motion_intro_uses_typed_template_workflow(tmp_path):
             footage_paths=[str(footage)],
             audio_paths=[str(music)],
         )
+    factory.assert_called_once_with(timeout=600.0)
+    assert queue.render_calls == [{"timeout_ms": 600_000}]
     assert result["rendered"] is True
     title.set_source_text.assert_called_once_with("DCC-MCP")
     subtitle.set_source_text.assert_called_once()
@@ -100,10 +162,11 @@ def test_motion_intro_uses_typed_template_workflow(tmp_path):
     assert project.import_file.call_args_list == [mock.call(str(footage)), mock.call(str(music))]
     background_layer.move_to_end.assert_called_once_with()
     project.save.assert_called_once_with(str(project_path))
-    render_queue.render.assert_called_once()
+    render_item.output_module.assert_called_once_with(1)
+    output_module.set_output_path.assert_called_once_with(str(output_path))
 
     output_path.unlink()
-    render_queue.render.side_effect = None
+    queue.write_output = False
     with mock.patch.object(module, "AfterEffects", return_value=app):
         with pytest.raises(module.HostScriptError, match="render produced no output"):
             module.create_motion_intro(str(template), str(project_path), str(output_path))
@@ -140,3 +203,127 @@ def test_save_frame_png_entrypoint_forwards_kwargs_without_leaking_context():
         output_path="C:/renders/frame.png",
         timeout_seconds=12.5,
     )
+
+
+@pytest.mark.parametrize("alias_kind", ["normalized", "hardlink"])
+def test_motion_intro_rejects_project_path_that_is_template(tmp_path, alias_kind):
+    template = tmp_path / "template.aep"
+    original = b"template contents"
+    template.write_bytes(original)
+    digest = hashlib.sha256(template.read_bytes()).hexdigest()
+    if alias_kind == "normalized":
+        (tmp_path / "nested").mkdir()
+        alias = tmp_path / "nested" / ".." / "template.aep"
+    else:
+        alias = tmp_path / "alias.aep"
+        try:
+            os.link(template, alias)
+        except OSError:
+            pytest.skip("hard links are unavailable on this filesystem")
+    module = load_script("create_motion_intro")
+    with mock.patch.object(module, "AfterEffects") as factory:
+        with pytest.raises(ValueError, match="must differ from template_path"):
+            module.create_motion_intro(str(template), str(alias), str(tmp_path / "out.mov"))
+    factory.assert_not_called()
+    assert hashlib.sha256(template.read_bytes()).hexdigest() == digest
+    assert template.read_bytes() == original
+
+
+def test_motion_intro_rejects_output_path_that_is_project_path(tmp_path):
+    template = tmp_path / "template.aep"
+    template.write_bytes(b"aep")
+    shared = tmp_path / "shared.aep"
+    (tmp_path / "nested").mkdir()
+    module = load_script("create_motion_intro")
+    with mock.patch.object(module, "AfterEffects") as factory:
+        for output_path in (shared, tmp_path / "nested" / ".." / "shared.aep"):
+            with pytest.raises(ValueError, match="must differ from output_path"):
+                module.create_motion_intro(str(template), str(shared), str(output_path))
+    factory.assert_not_called()
+    assert not shared.exists()
+
+
+@pytest.mark.parametrize("error_type", [PermissionError, OSError])
+def test_motion_intro_propagates_file_identity_errors(tmp_path, monkeypatch, error_type):
+    template = tmp_path / "template.aep"
+    template.write_bytes(b"aep")
+
+    def fail_samefile(*args, **kwargs):
+        raise error_type("identity check failed")
+
+    module = load_script("create_motion_intro")
+    monkeypatch.setattr(module.os.path, "samefile", fail_samefile)
+    with mock.patch.object(module, "AfterEffects") as factory:
+        with pytest.raises(error_type):
+            module.create_motion_intro(
+                str(template), str(tmp_path / "result.aep"), str(tmp_path / "result.mov")
+            )
+    factory.assert_not_called()
+
+
+def test_path_exists_propagates_permission_errors(tmp_path, monkeypatch):
+    module = load_script("create_motion_intro")
+
+    def fail_lstat(path):
+        raise PermissionError("lstat failed")
+
+    monkeypatch.setattr(module.os, "lstat", fail_lstat)
+    with pytest.raises(PermissionError):
+        module._path_exists(str(tmp_path / "out.mov"))
+
+
+def test_motion_intro_rejects_existing_output_without_deleting_it(tmp_path):
+    template = tmp_path / "template.aep"
+    template.write_bytes(b"aep")
+    output_path = tmp_path / "existing.mov"
+    previous = b"previous render output"
+    output_path.write_bytes(previous)
+    previous_mtime = output_path.stat().st_mtime_ns
+    module = load_script("create_motion_intro")
+    with mock.patch.object(module, "AfterEffects") as factory:
+        with pytest.raises(FileExistsError, match="already exists"):
+            module.create_motion_intro(
+                str(template), str(tmp_path / "result.aep"), str(output_path)
+            )
+    factory.assert_not_called()
+    assert output_path.read_bytes() == previous
+    assert output_path.stat().st_mtime_ns == previous_mtime
+    assert template.read_bytes() == b"aep"
+
+
+@pytest.mark.parametrize(
+    ("status", "rendering"),
+    [("3017", False), ("3018", False), ("3016", False), ("3019", True)],
+    ids=["user-stopped", "error-stopped", "rendering", "queue-still-rendering"],
+)
+def test_motion_intro_rejects_incomplete_render_status(tmp_path, status, rendering):
+    template, project_path, output_path, queue, app = _motion_intro_stub(
+        tmp_path, status=status, rendering=rendering
+    )
+    module = load_script("create_motion_intro")
+    with mock.patch.object(module, "AfterEffects", return_value=app):
+        with pytest.raises(module.HostScriptError, match="did not finish successfully"):
+            module.create_motion_intro(str(template), str(project_path), str(output_path))
+    assert queue.render_calls == [{"timeout_ms": 600_000}]
+    assert output_path.stat().st_size > 0
+
+
+def test_motion_intro_rejects_missing_completed_render_item(tmp_path):
+    template, project_path, output_path, queue, app = _motion_intro_stub(tmp_path)
+    queue.item = None
+    module = load_script("create_motion_intro")
+    with mock.patch.object(module, "AfterEffects", return_value=app):
+        with pytest.raises(module.HostScriptError, match="did not finish successfully"):
+            module.create_motion_intro(str(template), str(project_path), str(output_path))
+
+
+def test_motion_intro_reads_the_item_created_for_this_render(tmp_path):
+    template, project_path, output_path, queue, app = _motion_intro_stub(
+        tmp_path, status="3017", item_index=5
+    )
+    queue.other_items.append(SimpleNamespace(index=1, status="3019"))
+    module = load_script("create_motion_intro")
+    with mock.patch.object(module, "AfterEffects", return_value=app):
+        with pytest.raises(module.HostScriptError, match="item 5 status='3017'"):
+            module.create_motion_intro(str(template), str(project_path), str(output_path))
+    assert queue.render_calls == [{"timeout_ms": 600_000}]
