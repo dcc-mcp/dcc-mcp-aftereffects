@@ -2,6 +2,23 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.10.0](https://github.com/dcc-mcp/dcc-mcp-aftereffects/compare/v0.9.1...v0.10.0) (2026-12-23)
+
+
+### Features
+
+* **after-effects:** export a verified composition frame as PNG ([#51](https://github.com/dcc-mcp/dcc-mcp-aftereffects/issues/51)) ([8e552b8](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/8e552b872062ac42c2d8e144a309628cf202b264))
+
+
+### Bug Fixes
+
+* **after-effects:** harden create_motion_intro render safety ([#53](https://github.com/dcc-mcp/dcc-mcp-aftereffects/issues/53)) ([1091b42](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/1091b42463a6e047dcfe1e86fe29a111540c5394))
+* **after-effects:** make motion intro render safe ([13373d9](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/13373d97d1cbd2dd164cf357200b1f86386d0a3e))
+* **ci:** use the shared VX 0.9.40 toolchain workflow ([c63c4dc](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/c63c4dc54cad77d55d2d4a63b3a06ae0a0a708fd))
+* **ci:** use the shared VX 0.9.40 toolchain workflow ([c4ef4cb](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/c4ef4cb0d83170eadddf41cbc3cf0ee33981ebe0))
+* **skills:** forward kwargs into action_result operation lambda ([ad1dfe4](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/ad1dfe4a070cc4c459fc451d4aff767cf9a3aee0))
+* **skills:** forward kwargs into action_result operation lambda ([#50](https://github.com/dcc-mcp/dcc-mcp-aftereffects/issues/50)) ([47ac317](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/47ac317339f6b9eeae2b5a9f7e03fc2b5ca556c1))
+
 ## [0.9.1](https://github.com/dcc-mcp/dcc-mcp-aftereffects/compare/v0.9.0...v0.9.1) (2026-12-18)
 
 
