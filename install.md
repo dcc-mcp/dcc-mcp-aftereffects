@@ -122,8 +122,11 @@ before any directory is changed.
 
 ## Agent quick path
 
-Set the secret and supported CLI in the operator environment without printing
-the secret. Then inspect the non-mutating plan:
+Install the official `dccmcp` CLI first using the
+[CLI instructions](README.md#install-or-update-the-cli); the adapter wheel does
+not provide it and `dcc-mcp-cli` remains a compatibility alias. Set the secret
+and supported CLI in the operator environment without printing the secret.
+Then inspect the non-mutating plan:
 
 ```text
 dcc-mcp-aftereffects install --dcc-path "<absolute After Effects path>" --python "<adapter python>" --json --dry-run
@@ -151,7 +154,13 @@ All lifecycle verbs accept the uniform flags `--json`, `--yes`, `--dry-run`,
 | 40 | import or typed verify-to-usable probe failed |
 | 50 | After Effects must release/reload a locked or newly installed CEP extension |
 
-## Manual path
+## Manual precondition setup
+
+The CLI-driven, receipt-backed lifecycle above is the standard path. This
+section is for operators who need to prepare its preconditions by hand; it is
+not an alternative installation route. Steps 4 and 5 still run the same
+adapter-owned `install` lifecycle and keep its receipt, staging, rollback and
+verification guarantees.
 
 1. Install the adapter wheel in the Python environment that will run the
    sidecar: `python -m pip install --upgrade dcc-mcp-aftereffects`.

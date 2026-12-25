@@ -36,17 +36,23 @@ IDE users may use the MCP endpoint. Prefer typed skills and tools over raw scrip
 ### Install or update the CLI
 
 `dccmcp` is the preferred control path for shell-capable agents.
-The `dcc-mcp-cli` executable remains a compatibility alias. If `dccmcp` is
-missing, even when an older `dcc-mcp-cli` exists, ask the user before
-installing the latest official release:
+The `dcc-mcp-cli` executable remains a compatibility alias. Install the
+official standalone release from the
+[CLI repository](https://github.com/dcc-mcp/dcc-mcp-cli#install). If `dccmcp`
+is missing, even when an older `dcc-mcp-cli` exists, ask the user before
+running one of the official installers:
 
 ```bash
 # Linux/macOS
-curl -fsSL https://raw.githubusercontent.com/dcc-mcp/dcc-mcp-core/main/scripts/install-cli.sh | sh
+curl -fL https://raw.githubusercontent.com/dcc-mcp/dcc-mcp-cli/main/scripts/install-cli.sh -o install-cli.sh && sh ./install-cli.sh
 
 # Windows PowerShell
-powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/dcc-mcp/dcc-mcp-core/main/scripts/install-cli.ps1 | iex"
+Invoke-WebRequest https://raw.githubusercontent.com/dcc-mcp/dcc-mcp-cli/main/scripts/install-cli.ps1 -OutFile .\install-cli.ps1 -ErrorAction Stop; if ($?) { powershell -NoProfile -ExecutionPolicy Bypass -File .\install-cli.ps1 }
 ```
+
+The Windows command uses a process-scoped `-ExecutionPolicy Bypass` so it can
+run when the effective policy is `Restricted`, where permitted; higher-precedence
+policies may still block it.
 
 Keep an official build current through the release manifest:
 
@@ -75,10 +81,16 @@ calls are not included in gateway statistics. Pass the bounded evidence to
 the `review_skill_improvement` prompt from `dcc-mcp-skills-creator`.
 
 
-MCP adapter for Adobe After Effects, built on the shared `adobepy` broker, CEP bridge, and typed facade.
+## Install the adapter
+
+MCP adapter for Adobe After Effects, built on the shared `adobepy` broker, CEP
+bridge, and typed facade. Install the `dccmcp` CLI first as described under
+[Install or update the CLI](#install-or-update-the-cli); the adapter wheel does
+not provide it. Then install the adapter lifecycle in the Python environment
+that will run the sidecar:
 
 ```bash
-pip install dcc-mcp-aftereffects
+python -m pip install dcc-mcp-aftereffects
 ```
 
 Use the standard adapter-owned lifecycle; it stages the official adobepy CEP
@@ -89,6 +101,23 @@ dcc-mcp-aftereffects install --json --dry-run --dcc-path "<host>" --python "<pyt
 dcc-mcp-aftereffects install --json --yes --dcc-path "<host>" --python "<python>"
 dcc-mcp-aftereffects verify --json --dcc-path "<host>" --python "<python>"
 ```
+
+Those lifecycle commands do not start the adapter server. Start the sidecar in
+a separate terminal, then confirm the running instance is registered through
+the CLI:
+
+```bash
+# Terminal 1: start and register the adapter server
+dcc-mcp-aftereffects
+
+# Terminal 2: verify registration
+dccmcp list
+```
+
+If the lifecycle preconditions must be prepared by hand, see
+[manual precondition setup](install.md#manual-precondition-setup). It still uses
+the same adapter-owned, receipt-backed `install` and `verify` lifecycle and is
+not an alternative installation route.
 
 On Windows, `--dcc-path` may select a relocated `AfterFX.exe` outside the default
 Adobe folder layout. It still requires a valid Adobe signature, After Effects
@@ -101,7 +130,7 @@ CLI can link the bridge directly into the Adobe CEP extension root:
 
 ```powershell
 dccmcp install --dcc-type aftereffects `
-  --plugin-source F:\studio\artifacts\aftereffects-cep-bridge `
+  --plugin-source "<approved-cep-bridge-root>" `
   --adobe-debug-root "$env:APPDATA\Adobe\CEP\extensions" `
   --execute
 ```
