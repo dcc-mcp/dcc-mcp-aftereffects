@@ -342,9 +342,13 @@ def _payload_file_identities(
     return identities
 
 
-def _manifest_digest(entries: list[dict[str, Any]]) -> str:
+def manifest_digest(entries: list[dict[str, Any]]) -> str:
     payload = json.dumps(entries, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return _sha256(payload)
+
+
+def _manifest_digest(entries: list[dict[str, Any]]) -> str:
+    return manifest_digest(entries)
 
 
 def receipt_files_match(receipt: Mapping[str, Any], root: Path) -> bool:
@@ -2563,6 +2567,7 @@ __all__ = [
     "create_staging_dir",
     "acquire_staging",
     "file_manifest",
+    "manifest_digest",
     "read_receipt",
     "prepare_install_directories",
     "remove_receipted_install",

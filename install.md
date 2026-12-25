@@ -139,11 +139,13 @@ entry. Execute only after the plan is correct:
 ```text
 dcc-mcp-aftereffects install --dcc-path "<absolute After Effects path>" --python "<adapter python>" --json --yes
 dcc-mcp-aftereffects status --dcc-path "<absolute After Effects path>" --python "<adapter python>" --json
+dcc-mcp-aftereffects attach --dcc-path "<absolute After Effects path>" --python "<adapter python>" --json --yes
 dcc-mcp-aftereffects verify --dcc-path "<absolute After Effects path>" --python "<adapter python>" --json
 ```
 
 All lifecycle verbs accept the uniform flags `--json`, `--yes`, `--dry-run`,
-`--dcc-path`, and `--python`. Stable exits are:
+`--dcc-path`, and `--python`. `attach` also accepts `--pid <pid>` to select one
+running After Effects process explicitly when multiple matching instances exist. Stable exits are:
 
 | Exit | Meaning |
 |---:|---|
@@ -200,6 +202,42 @@ A commit or verification failure restores the exact prior directory and receipt.
 No delete-then-copy update is used.
 
 ## Verify
+
+### Attach a manually launched After Effects session
+
+`adobepy install-bridge` does not own a running host process, so the generated
+`adobepy.config.js` omits `globalThis.__ADOBEPY_HOST_IDENTITY`. Launching After
+Effects manually and opening the CEP panel therefore stays fail-closed
+(`booting` / `ready: false`) with JSON-RPC `-32010` and `missingFields:
+host.pid, host.processStartIdentity, host.executablePath, host.profileId`. Do
+not edit `adobepy.config.js` by hand: the install receipt hashes it, so an
+untracked edit breaks `receipt_files_match` and fails readiness checks.
+
+Use the adapter-owned `attach` verb instead:
+
+1. Launch the signed After Effects executable matching the receipt (for example
+   the command reported by `launch_host_command`, which only launches the
+   executable and does not itself inject host identity).
+2. Preview the binding without modifying disk:
+   `dcc-mcp-aftereffects attach --dcc-path "<absolute After Effects path>" --python "<adapter python>" --json --dry-run`
+   (add `--pid <pid>` if more than one matching After Effects process is
+   running).
+3. Apply the binding:
+   `dcc-mcp-aftereffects attach --dcc-path "<absolute After Effects path>" --python "<adapter python>" --json --yes`
+   This double-observes the process PID, start token, and executable path,
+   derives a privacy-safe `profileId`, idempotently writes the
+   `__ADOBEPY_HOST_IDENTITY` block into the receipt-owned `adobepy.config.js`
+   without altering or echoing `ADOBEPY_TOKEN`, and updates the receipt manifest
+   digest atomically (rolling back `adobepy.config.js` if the receipt write
+   fails). `ADOBEPY_TOKEN` is not required for `attach`; `ADOBEPY_CLI` is still
+   required so receipt ownership can be verified.
+4. Open or reload **Window > Extensions > DCC Buddy / AdobePy Bridge** inside
+   that After Effects instance so CEP loads the updated `adobepy.config.js`.
+5. Run `dcc-mcp-aftereffects verify --json` (and `dccmcp wait-ready`).
+
+Restarting After Effects invalidates the previously bound PID and process-start
+identity, so readiness intentionally fails closed until you re-run `attach
+--yes` and reload the CEP panel.
 
 ### Find the bridge panel
 
@@ -286,10 +324,12 @@ extensions, the broker, and adobepy remain operator-owned.
 
 On a refused connection or session, `verify` and the Bridge panel show the
 broker's public-safe rejection reason (numeric `code`, `message`, and
-`data.missingFields` when present, e.g. `-32010` with
-`adapterOwnedLaunchReceipt`). Showing that reason is observability only: it does
-**not** mean the adapter has typed-identity or CEP launch-receipt connection
-capability, and readiness remains fail-closed.
+`data.missingFields` when present). On `adobepy 0.14.2`, a missing
+`__ADOBEPY_HOST_IDENTITY` launch context returns `-32010` with
+`missingFields: host.pid, host.processStartIdentity, host.executablePath,
+host.profileId` (replacing the older pre-0.14.2 `adapterOwnedLaunchReceipt`
+wording). Use `attach --yes` and reload the CEP panel before running `verify`.
+Showing the rejection is observability only; readiness remains fail-closed.
 
 For shared runtime diagnosis, keep the redacted failure report and run
 `dccmcp doctor` and `dccmcp list`.

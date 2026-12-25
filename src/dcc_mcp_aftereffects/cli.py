@@ -18,7 +18,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "command",
         nargs="?",
-        choices=("install", "status", "verify", "uninstall", "upgrade"),
+        choices=("install", "status", "verify", "attach", "uninstall", "upgrade"),
         help="run a standard host-integrated install lifecycle verb",
     )
     parser.add_argument("--mcp-port", type=int, default=None)
@@ -34,6 +34,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Exact AfterFX.exe or macOS app; custom Windows locations still require verified Adobe identity",
     )
     parser.add_argument("--python")
+    parser.add_argument(
+        "--pid",
+        type=int,
+        default=None,
+        help="Running After Effects PID to bind when running attach",
+    )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return parser
 
@@ -80,6 +86,7 @@ def main(argv: list[str] | None = None) -> int:
         dry_run=args.dry_run,
         dcc_path=args.dcc_path,
         python=args.python,
+        pid=args.pid,
     )
     report, exit_code = run_lifecycle(request)
     if args.json:

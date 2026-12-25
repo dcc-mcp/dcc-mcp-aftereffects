@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
+from .host_identity import list_host_process_pids
 from .install_contract import EXIT_OK, EXIT_VERIFY, SCHEMA_VERSION
 from .install_discovery import (
     PreflightError,
@@ -254,6 +255,7 @@ class LifecycleDependencies:
     import_probe: Callable[[Path], tuple[bool, str]] = _default_import_probe
     readiness_probe: Callable[[ResolvedInstall], AfterEffectsStatus] = _default_readiness_probe
     process_probe: Callable[[int], dict[str, Any]] = observe_process_identity
+    process_lister: Callable[[Path], list[int]] = list_host_process_pids
     receipt_writer: Callable[[Path, Mapping[str, Any]], None] = write_receipt
     host_attestation_probe: Callable[[Path, Mapping[str, Any]], dict[str, Any] | None] = (
         recapture_host_attestation

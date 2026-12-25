@@ -99,6 +99,10 @@ bridge without putting `ADOBEPY_TOKEN` in process arguments:
 ```bash
 dcc-mcp-aftereffects install --json --dry-run --dcc-path "<host>" --python "<python>"
 dcc-mcp-aftereffects install --json --yes --dcc-path "<host>" --python "<python>"
+# After launching After Effects manually, bind the running process identity:
+dcc-mcp-aftereffects attach --json --dry-run --dcc-path "<host>" --python "<python>"
+dcc-mcp-aftereffects attach --json --yes --dcc-path "<host>" --python "<python>"
+# Open or reload Window > Extensions > DCC Buddy / AdobePy Bridge, then verify:
 dcc-mcp-aftereffects verify --json --dcc-path "<host>" --python "<python>"
 ```
 
@@ -170,10 +174,16 @@ entry as a missing product feature.
 
 When a connection or session is refused, the panel, `verify` output, and
 readiness logs show the broker's public-safe rejection reason (numeric `code`,
-`message`, and `data.missingFields` when present, e.g. `-32010` with
-`adapterOwnedLaunchReceipt`). This is observability only: displaying a rejection
-does **not** mean the adapter now has typed-identity or CEP launch-receipt
-connection capability, and readiness stays fail-closed.
+`message`, and `data.missingFields` when present). With `adobepy 0.14.2`, a
+manually launched After Effects session without `__ADOBEPY_HOST_IDENTITY`
+returns `-32010` with `missingFields: host.pid, host.processStartIdentity,
+host.executablePath, host.profileId` (replacing the pre-0.14.2
+`adapterOwnedLaunchReceipt` wording). Run `dcc-mcp-aftereffects attach --json
+--yes` (pass `--pid <pid>` if multiple matching After Effects processes are
+running) to bind the live process and update the receipt atomically without
+weakening fail-closed checks. This rejection output itself is observability
+only: readiness stays fail-closed until the bound CEP panel loads and passes
+`verify`.
 
 ## Skill groups
 

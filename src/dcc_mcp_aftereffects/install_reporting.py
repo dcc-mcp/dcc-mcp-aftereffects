@@ -50,6 +50,8 @@ def retry_command(request: InstallRequest) -> list[str]:
         command.extend(["--dcc-path", request.dcc_path])
     if request.python:
         command.extend(["--python", request.python])
+    if request.pid is not None:
+        command.extend(["--pid", str(request.pid)])
     if request.yes:
         command.append("--yes")
     return command
