@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.11.0](https://github.com/dcc-mcp/dcc-mcp-aftereffects/compare/v0.10.0...v0.11.0) (2026-12-25)
+
+
+### Features
+
+* **attach:** bind manual-launch After Effects host identity to receipted bridge ([2a86cbd](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/2a86cbd89adb99cb900259dadd3885f2609237c0))
+* **attach:** bind manual-launch After Effects host identity to receipted bridge ([6e5f943](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/6e5f943fe99b43a065f0c7c852376f4051396bcc))
+
+
+### Documentation
+
+* address PR review comments on CLI install and sidecar startup ([8a37ff4](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/8a37ff4cea90f2c530246a20c96d34f0bac8b439))
+* finish dccmcp CLI doc migration and precondition wording ([3a777b6](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/3a777b60759ee3a93764c75ec0a7407dd79c26c2))
+* finish dccmcp CLI doc migration and precondition wording ([2e399b8](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/2e399b80c4ec14dbcb4de1dbd6697353b2198709))
+
 ## [0.10.0](https://github.com/dcc-mcp/dcc-mcp-aftereffects/compare/v0.9.1...v0.10.0) (2026-12-23)
 
 
