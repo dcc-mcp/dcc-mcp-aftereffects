@@ -1833,7 +1833,7 @@ def resolve_install(
     state_dir = default_state_dir(platform=active_platform, environ=active_env)
     bridge_identity = _bridge_cli_identity(active_env)
     bridge_cli = Path(bridge_identity["executable"]) if bridge_identity else None
-    if request.command in {"install", "upgrade", "verify"} and bridge_cli is None:
+    if request.command in {"install", "upgrade", "verify", "attach"} and bridge_cli is None:
         raise PreflightError(
             "acquire",
             "The supported adobepy CLI is unavailable; set ADOBEPY_CLI to an official release binary",

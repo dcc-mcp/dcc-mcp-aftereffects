@@ -15,6 +15,7 @@ class InstallRequest:
     dry_run: bool = False
     dcc_path: str | None = None
     python: str | None = None
+    pid: int | None = None
 
 
 @dataclass(frozen=True)

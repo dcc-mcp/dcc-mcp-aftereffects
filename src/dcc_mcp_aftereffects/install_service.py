@@ -11,6 +11,15 @@ from pathlib import Path
 from typing import Any
 
 from .__version__ import __version__
+from .host_identity import (
+    HostIdentityError,
+    atomic_write_bytes,
+    build_host_identity_payload,
+    derive_profile_id,
+    inject_host_identity_js,
+    read_owned_config,
+    resolve_target_host_process,
+)
 from .install_contract import (
     EXIT_INSTALL,
     EXIT_OK,
@@ -34,6 +43,7 @@ from .install_io import (
     commit_staged_install,
     create_staging_dir,
     file_manifest,
+    manifest_digest,
     prepare_install_directories,
     remove_receipted_install,
     remove_staging,
@@ -754,6 +764,230 @@ def _install_or_upgrade(
     )
 
 
+def _attach(
+    request: InstallRequest,
+    resolved: ResolvedInstall,
+    dependencies: LifecycleDependencies,
+) -> tuple[dict[str, Any], int]:
+    state, receipt = installation_state(resolved, require_current_python=True)
+    steps = [
+        {"id": "receipt", "status": "ok" if state == "installed" else "failed"},
+        {"id": "observe-host", "status": "planned"},
+        {"id": "bind-config", "status": "planned"},
+        {"id": "update-receipt", "status": "planned"},
+    ]
+    if state != "installed" or receipt is None:
+        reason = "A complete matching install receipt is required before attaching a host process"
+        return (
+            build_report(
+                resolved,
+                status="failed",
+                state=state,
+                steps=steps,
+                mode="attach",
+                failure_stage="receipt",
+                failure_reason=reason,
+                next_steps=[next_step(["dcc-mcp-aftereffects", "status", "--json"], reason)],
+            ),
+            EXIT_PREFLIGHT,
+        )
+    try:
+        host_pid, start_identity, normalized_executable = resolve_target_host_process(
+            resolved.host_path,
+            pid=request.pid,
+            process_probe=dependencies.process_probe,
+            process_lister=dependencies.process_lister,
+        )
+        payload = build_host_identity_payload(
+            pid=host_pid,
+            process_start_identity=start_identity,
+            executable_path=normalized_executable,
+            profile_id=derive_profile_id(resolved.extension_path),
+        )
+    except HostIdentityError as exc:
+        reason = str(exc)
+        steps[1] = {"id": "observe-host", "status": "failed", "message": reason}
+        return (
+            build_report(
+                resolved,
+                status="failed",
+                state=state,
+                steps=steps,
+                mode="attach",
+                failure_stage=exc.stage,
+                failure_reason=reason,
+                next_steps=[next_step(retry_command(request), reason, "retry-attach")],
+            ),
+            EXIT_PREFLIGHT,
+        )
+    steps[1] = {"id": "observe-host", "status": "ok"}
+    binding_summary = {
+        "pid": payload["pid"],
+        "process_start_identity": payload["processStartIdentity"],
+        "executable_path": payload["executablePath"],
+        "profile_id": payload["profileId"],
+    }
+    if request.dry_run or not request.yes:
+        report = build_report(
+            resolved,
+            status="planned",
+            state=state,
+            steps=steps,
+            mode="attach",
+        )
+        report["host_identity_binding"] = binding_summary
+        return report, EXIT_OK
+
+    config_path = resolved.extension_path / "adobepy.config.js"
+    try:
+        resolved = _require_exact_install_attestations(resolved, dependencies)
+    except IdentityAttestationError as exc:
+        return _identity_attestation_failure(
+            resolved,
+            state=state,
+            steps=steps,
+            mode="attach",
+            failure_stage=exc.stage,
+            reason=str(exc),
+        )
+    try:
+        original_bytes, original_physical = read_owned_config(config_path)
+        original_text = original_bytes.decode("utf-8")
+        updated_text = inject_host_identity_js(original_text, payload)
+        updated_bytes = updated_text.encode("utf-8")
+    except (HostIdentityError, UnicodeError) as exc:
+        reason = (
+            str(exc)
+            if isinstance(exc, HostIdentityError)
+            else "adobepy.config.js is not valid UTF-8"
+        )
+        steps[2] = {"id": "bind-config", "status": "failed", "message": reason}
+        return (
+            build_report(
+                resolved,
+                status="failed",
+                state=state,
+                steps=steps,
+                mode="attach",
+                failure_stage="config",
+                failure_reason=reason,
+                next_steps=[next_step(retry_command(request), reason, "retry-attach")],
+            ),
+            EXIT_PREFLIGHT,
+        )
+    # Re-verify ownership and physical config stability right before mutation.
+    state_now, receipt_now = installation_state(resolved, require_current_python=True)
+    if state_now != "installed" or receipt_now is None:
+        reason = "The install receipt changed before attaching host identity"
+        steps[2] = {"id": "bind-config", "status": "failed", "message": reason}
+        return (
+            build_report(
+                resolved,
+                status="failed",
+                state=state_now,
+                steps=steps,
+                mode="attach",
+                failure_stage="receipt",
+                failure_reason=reason,
+                next_steps=[],
+            ),
+            EXIT_PREFLIGHT,
+        )
+    try:
+        _, current_physical = read_owned_config(config_path)
+    except HostIdentityError as exc:
+        reason = str(exc)
+        steps[2] = {"id": "bind-config", "status": "failed", "message": reason}
+        return (
+            build_report(
+                resolved,
+                status="failed",
+                state=state_now,
+                steps=steps,
+                mode="attach",
+                failure_stage="config",
+                failure_reason=reason,
+                next_steps=[],
+            ),
+            EXIT_PREFLIGHT,
+        )
+    if current_physical != original_physical:
+        reason = "adobepy.config.js changed during attach preflight"
+        steps[2] = {"id": "bind-config", "status": "failed", "message": reason}
+        return (
+            build_report(
+                resolved,
+                status="failed",
+                state=state_now,
+                steps=steps,
+                mode="attach",
+                failure_stage="config",
+                failure_reason=reason,
+                next_steps=[],
+            ),
+            EXIT_PREFLIGHT,
+        )
+
+    config_written = False
+    try:
+        atomic_write_bytes(config_path, updated_bytes)
+        config_written = True
+        steps[2] = {"id": "bind-config", "status": "ok"}
+        updated_manifest = file_manifest(resolved.extension_path)
+        updated_receipt = deepcopy(receipt_now)
+        updated_receipt["files"] = updated_manifest
+        updated_receipt["manifest_sha256"] = manifest_digest(updated_manifest)
+        dependencies.receipt_writer(resolved.receipt_path, updated_receipt)
+        steps[3] = {"id": "update-receipt", "status": "ok"}
+    except BaseException as exc:
+        rollback_failed = False
+        if config_written:
+            try:
+                atomic_write_bytes(config_path, original_bytes)
+            except BaseException:
+                rollback_failed = True
+        if not isinstance(exc, Exception):
+            raise
+        steps[3] = {
+            "id": "update-receipt",
+            "status": "failed",
+            "message": "Failed to update the install receipt after binding host identity",
+        }
+        report = build_report(
+            resolved,
+            status="failed",
+            state=installation_state(resolved)[0],
+            steps=steps,
+            mode="attach",
+            failure_stage="receipt_update",
+            failure_reason="Failed to persist the updated host-identity config and receipt",
+            next_steps=[],
+        )
+        if rollback_failed:
+            report["rollback_failed"] = True
+        elif config_written:
+            report["previous_install_restored"] = True
+        return report, EXIT_INSTALL
+
+    reload_reason = (
+        "Host identity bound; open or reload Window > Extensions > "
+        "DCC Buddy / AdobePy Bridge in the attached After Effects instance and run verify"
+    )
+    report = build_report(
+        resolved,
+        status="ok",
+        state="installed",
+        steps=steps,
+        mode="attach",
+        directly_usable=False,
+        failure_stage="panel_reload_required",
+        failure_reason=reload_reason,
+        next_steps=[next_step(verify_command(request), reload_reason, "verify-after-reload")],
+    )
+    report["host_identity_binding"] = binding_summary
+    return report, EXIT_OK
+
+
 def _uninstall(
     request: InstallRequest,
     resolved: ResolvedInstall,
@@ -913,6 +1147,8 @@ def _run_lifecycle(
         )
     if request.command == "verify":
         return verify_install(request, resolved, active_dependencies)
+    if request.command == "attach":
+        return _attach(request, resolved, active_dependencies)
     if request.command in {"install", "upgrade"}:
         return _install_or_upgrade(request, resolved, active_dependencies)
     if request.command == "uninstall":
