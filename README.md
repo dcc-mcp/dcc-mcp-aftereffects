@@ -44,13 +44,15 @@ running one of the official installers:
 
 ```bash
 # Linux/macOS
-curl -fL https://raw.githubusercontent.com/dcc-mcp/dcc-mcp-cli/main/scripts/install-cli.sh -o install-cli.sh
-sh ./install-cli.sh
+curl -fL https://raw.githubusercontent.com/dcc-mcp/dcc-mcp-cli/main/scripts/install-cli.sh -o install-cli.sh && sh ./install-cli.sh
 
 # Windows PowerShell
-Invoke-WebRequest https://raw.githubusercontent.com/dcc-mcp/dcc-mcp-cli/main/scripts/install-cli.ps1 -OutFile .\install-cli.ps1
-& .\install-cli.ps1
+Invoke-WebRequest https://raw.githubusercontent.com/dcc-mcp/dcc-mcp-cli/main/scripts/install-cli.ps1 -OutFile .\install-cli.ps1 -ErrorAction Stop; if ($?) { powershell -NoProfile -ExecutionPolicy Bypass -File .\install-cli.ps1 }
 ```
+
+The Windows command uses a process-scoped `-ExecutionPolicy Bypass` so it can
+run when the effective policy is `Restricted`, where permitted; higher-precedence
+policies may still block it.
 
 Keep an official build current through the release manifest:
 
@@ -92,13 +94,23 @@ python -m pip install dcc-mcp-aftereffects
 ```
 
 Use the standard adapter-owned lifecycle; it stages the official adobepy CEP
-bridge without putting `ADOBEPY_TOKEN` in process arguments. Confirm the running
-instance is registered through the CLI:
+bridge without putting `ADOBEPY_TOKEN` in process arguments:
 
 ```bash
 dcc-mcp-aftereffects install --json --dry-run --dcc-path "<host>" --python "<python>"
 dcc-mcp-aftereffects install --json --yes --dcc-path "<host>" --python "<python>"
 dcc-mcp-aftereffects verify --json --dcc-path "<host>" --python "<python>"
+```
+
+Those lifecycle commands do not start the adapter server. Start the sidecar in
+a separate terminal, then confirm the running instance is registered through
+the CLI:
+
+```bash
+# Terminal 1: start and register the adapter server
+dcc-mcp-aftereffects
+
+# Terminal 2: verify registration
 dccmcp list
 ```
 
