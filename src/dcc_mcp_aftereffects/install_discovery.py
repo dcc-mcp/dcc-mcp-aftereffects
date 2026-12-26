@@ -412,7 +412,7 @@ def _powershell_base64_literal(value: str) -> str:
 
 def _verified_host_evidence(
     path: Path, platform: str, helper: Path
-) -> tuple[str, dict[str, str]] | None:
+) -> tuple[str, dict[str, str], int | None] | None:
     if platform == "win32":
         # Carry the host path as ASCII Base64 instead of inlining raw path text
         # into the `-Command` script. Windows PowerShell does not put arguments
@@ -441,7 +441,7 @@ def _verified_host_evidence(
             "helperVersion=[string]$selfv.ProductVersion;status=[string]$sig.Status;"
             "subject=[string]$sig.SignerCertificate.Subject;"
             "product=[string]$v.ProductName;original=[string]$v.OriginalFilename;"
-            "version=[string]$v.ProductVersion}|ConvertTo-Json -Compress"
+            "version=[string]$v.ProductVersion;build=$v.ProductPrivatePart}|ConvertTo-Json -Compress"
         )
         # A pwsh parent can leak Core modules into Windows PowerShell 5.1.
         # Resolve only this verified helper's system modules in the child.
@@ -498,13 +498,20 @@ def _verified_host_evidence(
             _version_key(str(payload.get("helperVersion", "")))
         except PreflightError:
             return None
-        return str(payload.get("version", "")), {
-            "authenticode": "valid",
-            "subject": str(payload.get("helperSubject", "")),
-            "product": str(payload.get("helperProduct", "")),
-            "original": str(payload.get("helperOriginal", "")),
-            "version": str(payload.get("helperVersion", "")),
-        }
+        build = payload.get("build")
+        if build is not None and (type(build) is not int or not 0 <= build <= 65535):
+            return None
+        return (
+            str(payload.get("version", "")),
+            {
+                "authenticode": "valid",
+                "subject": str(payload.get("helperSubject", "")),
+                "product": str(payload.get("helperProduct", "")),
+                "original": str(payload.get("helperOriginal", "")),
+                "version": str(payload.get("helperVersion", "")),
+            },
+            build,
+        )
     if platform == "darwin":
         try:
             verified = subprocess.run(
@@ -534,13 +541,17 @@ def _verified_host_evidence(
             or plist.get("CFBundleIdentifier") != "com.adobe.AfterEffects"
         ):
             return None
-        return str(plist.get("CFBundleShortVersionString", "")), {
-            "authenticode": "not_applicable",
-            "subject": "Apple system codesign",
-            "product": "codesign",
-            "original": "codesign",
-            "version": "system",
-        }
+        return (
+            str(plist.get("CFBundleShortVersionString", "")),
+            {
+                "authenticode": "not_applicable",
+                "subject": "Apple system codesign",
+                "product": "codesign",
+                "original": "codesign",
+                "version": "system",
+            },
+            None,
+        )
     return None
 
 
@@ -575,7 +586,7 @@ def trusted_host_attestation(
     evidence = _verified_host_evidence(path, platform, helper)
     if evidence is None:
         return None
-    version, helper_metadata = evidence
+    version, helper_metadata, build = evidence
     final_helper_identity = _stable_file_identity(helper, 128 * 1024 * 1024)
     final_host_identity = _stable_file_identity(_host_binary(path, platform), 2_147_483_647)
     if (
@@ -592,6 +603,7 @@ def trusted_host_attestation(
         "platform": platform,
         "version": version,
         "host": final_host_identity,
+        **({"windows_build": build} if build is not None else {}),
         "signature_helper": {**final_helper_identity, **helper_metadata},
     }
 

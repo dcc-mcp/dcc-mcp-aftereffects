@@ -935,6 +935,7 @@ def _attach(
         steps[2] = {"id": "bind-config", "status": "ok"}
         updated_manifest = file_manifest(resolved.extension_path)
         updated_receipt = deepcopy(receipt_now)
+        updated_receipt["host_identity"] = dict(resolved.host_identity)
         updated_receipt["files"] = updated_manifest
         updated_receipt["manifest_sha256"] = manifest_digest(updated_manifest)
         dependencies.receipt_writer(resolved.receipt_path, updated_receipt)

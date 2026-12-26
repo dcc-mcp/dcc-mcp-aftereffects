@@ -37,11 +37,47 @@ from .runtime import AfterEffectsStatus, probe_aftereffects
 
 def _same_path(left: Any, right: Any) -> bool:
     try:
-        return os.path.normcase(str(Path(left).resolve())) == os.path.normcase(
-            str(Path(right).resolve())
+        if os.name == "nt" and any(
+            os.path.normcase(os.fspath(p)).startswith("\\\\.\\") for p in (left, right)
+        ):
+            return False
+        a = os.path.normcase(str(Path(left).resolve()))
+        b = os.path.normcase(str(Path(right).resolve()))
+        if a == b:
+            return True
+        # Rust canonicalizes the broker to a verbatim Windows drive path. Only
+        # accept that spelling for the very same file at the same drive path.
+        prefix = "\\\\?\\"
+        if os.name == "nt" and a.startswith(prefix):
+            a, b = b, a
+        return bool(
+            os.name == "nt"
+            and re.match(r"^[a-z]:\\", a)
+            and b == prefix + a
+            and os.path.samefile(a, b)
         )
     except (OSError, TypeError, ValueError):
         return False
+
+
+def _host_version_matches(runtime: str, product: str, host_identity: Mapping[str, Any]) -> bool:
+    """After Effects app.version can append x and the signed Windows build number."""
+    if runtime == product:
+        return True
+    if not isinstance(runtime, str) or not isinstance(host_identity, Mapping):
+        return False
+    build = host_identity.get("windows_build")
+    if (
+        host_identity.get("platform") != "win32"
+        or host_identity.get("version") != product
+        or type(build) is not int
+        or not 0 <= build <= 65535
+    ):
+        return False
+    # ProductVersion may include a zero patch omitted by app.version (25.6x101).
+    return runtime == f"{product}x{build}" or (
+        product.count(".") == 2 and product.endswith(".0") and runtime == f"{product[:-2]}x{build}"
+    )
 
 
 def _bounded_text(value: Any, maximum: int) -> bool:
@@ -454,12 +490,17 @@ def installation_state(
         )
     ):
         return "partial", receipt
+    expected_host = dict(resolved.host_identity)
+    recorded_host = receipt.get("host_identity")
+    if isinstance(recorded_host, dict) and "windows_build" not in recorded_host:
+        # Older receipts still bind the complete signed executable and helper.
+        expected_host.pop("windows_build", None)
     if (
         receipt.get("receipt_version") != 1
         or receipt.get("host_path") != str(resolved.host_path)
         or receipt.get("host_version") != resolved.host_version
         or not resolved.host_identity
-        or receipt.get("host_identity") != dict(resolved.host_identity)
+        or recorded_host != expected_host
         or receipt.get("python") != str(resolved.python_path)
         or receipt.get("python_version") != resolved.python_version
         or receipt.get("target") != resolved.target
@@ -545,7 +586,11 @@ def _validate_runtime_identity_checked(
             "invalid_identity",
         )
     try:
-        _version_key(identity["host_version"])
+        host_version = identity["host_version"]
+        version_matches = _host_version_matches(
+            host_version, resolved.host_version, resolved.host_identity
+        )
+        _version_key(resolved.host_version if version_matches else host_version)
         _version_key(identity["bridge_version"])
         _version_key(broker["version"])
     except (KeyError, PreflightError):
@@ -558,8 +603,8 @@ def _validate_runtime_identity_checked(
         identity.get("host") != "after-effects"
         or identity.get("bridge_kind") != "cep"
         or identity.get("target") != resolved.target
-        or identity.get("host_version") != resolved.host_version
-        or status.version != resolved.host_version
+        or status.version != host_version
+        or not version_matches
         or status.target != resolved.target
         or not _same_path(identity.get("process_executable"), expected_host_executable)
         or not _same_path(identity.get("plugin_root"), resolved.extension_path)
@@ -831,6 +876,7 @@ def receipt_runtime_binding(
         "extension_path": Path(str(receipt["extension_path"])),
         "host_path": Path(host_path),
         "host_version": host_version,
+        "host_identity": receipt.get("host_identity", {}),
         "target": target,
         "broker_url": broker_url,
         "bridge": bridge,
@@ -865,9 +911,11 @@ def receipt_binding_matches_status(binding: Mapping[str, Any], status: AfterEffe
             identity.get("host") == "after-effects"
             and identity.get("bridge_kind") == "cep"
             and identity.get("target") == binding["target"]
-            and identity.get("host_version") == binding["host_version"]
+            and identity.get("host_version") == status.version
+            and _host_version_matches(
+                status.version, binding["host_version"], binding.get("host_identity", {})
+            )
             and status.target == binding["target"]
-            and status.version == binding["host_version"]
             and _same_path(identity.get("process_executable"), expected_host)
             and _same_path(identity.get("plugin_root"), binding["extension_path"])
             and broker.get("version") == binding["bridge"]["version"]

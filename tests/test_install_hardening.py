@@ -961,6 +961,7 @@ def test_windows_host_trust_requires_adobe_signer_product_and_original_filename(
             "product": product,
             "original": original,
             "version": "24.6.1",
+            "build": 17,
         }
     )
     monkeypatch.setattr(
@@ -972,6 +973,8 @@ def test_windows_host_trust_requires_adobe_signer_product_and_original_filename(
     monkeypatch.setattr(install_discovery, "_win_verify_trust", lambda _path: True)
 
     assert _trusted_host_version(host, "win32") == (expected if helper_is_valid else None)
+    if expected and helper_is_valid:
+        assert trusted_host_attestation(host, "win32")["windows_build"] == 17
 
 
 def test_bridge_cli_requires_audited_release_manifest(tmp_path: Path) -> None:
