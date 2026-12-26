@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -12,7 +13,7 @@ from typing import Any, Iterable
 
 from adobe.after_effects import AfterEffects
 from adobe.core.dom import DomObject
-from adobe.core.errors import HostScriptError
+from adobe.core.errors import AdobePythonError, HostScriptError
 
 from ._preview_png import (
     PngFormatError,
@@ -27,7 +28,14 @@ TOOL_NAMESPACE_COVERAGE = {
     "app": ("open_project",),
     "project": ("list_project_items", "import_file", "create_composition", "save_project"),
     "item": ("list_project_items",),
-    "layer": ("inspect_composition", "inspect_layer", "create_layer", "update_layer"),
+    "layer": (
+        "inspect_composition",
+        "inspect_layer",
+        "create_layer",
+        "update_layer",
+        "get_transform_keyframes",
+        "set_transform_keyframes",
+    ),
     "mask": ("inspect_layer",),
     "effect": ("inspect_layer",),
     "text": ("inspect_layer", "update_layer"),
@@ -122,6 +130,32 @@ def _composition(project: Any, key: Any) -> Any:
 def _layer(composition: Any, key: Any) -> Any:
     layer = composition.get_layer_by_id(key)
     return layer if layer is not None else _find_by_key(composition.layers, key, "layer")
+
+
+def _composition_by_id(app: Any, composition_id: int) -> Any:
+    _composition_id(composition_id)
+    for comp in _project(app).compositions:
+        if type(comp.id) is int and comp.id == composition_id:
+            return comp
+    raise HostScriptError(f"After Effects composition ID {composition_id} was not found")
+
+
+def _layer_by_id(comp: Any, layer_id: int) -> Any:
+    if isinstance(layer_id, bool) or not isinstance(layer_id, int) or layer_id < 1:
+        raise ValueError("layer_id must be a positive integer layer ID")
+    # Legacy getById can fall back to a matching index or name.
+    layer = comp.get_layer_by_id(layer_id)
+    if (
+        layer is None
+        or type(layer.id) is not int
+        or layer.id != layer_id
+        or type(layer.comp_id) is not int
+        or layer.comp_id != comp.id
+    ):
+        raise HostScriptError(
+            f"After Effects layer ID {layer_id} was not found in composition {comp.id}"
+        )
+    return layer
 
 
 def _resolve_composition(app: Any, key: Any) -> tuple[Any, str]:
@@ -409,6 +443,115 @@ def update_layer(
         },
         "updated": True,
     }
+
+
+_TRANSFORM_PROPERTIES = ("anchor_point", "position", "scale", "rotation", "opacity")
+_INTERPOLATION_FIELDS = {"interpolation", "inInterpolation", "outInterpolation"}
+_EASE_FIELDS = {"inEase", "outEase"}
+
+
+def _finite_number(value: Any, field: str) -> None:
+    if type(value) not in (int, float) or not -sys.float_info.max <= value <= sys.float_info.max:
+        raise ValueError(f"{field} must be a finite number")
+
+
+def _validate_keyframes(property_name: str, keyframes: list[dict[str, Any]]) -> None:
+    if not isinstance(keyframes, list) or not keyframes:
+        raise ValueError("keyframes must be a non-empty array")
+    fields = {"time", "value"} | _INTERPOLATION_FIELDS | _EASE_FIELDS
+    times = set()
+    dimensions = None
+    for key in keyframes:
+        if not isinstance(key, dict) or key.keys() - fields or "time" not in key or len(key) < 2:
+            raise ValueError("Each keyframe needs a time and a supported value or curve edit")
+        time = key["time"]
+        _finite_number(time, "time")
+        if time in times:
+            raise ValueError("Combine edits at the same time into one keyframe")
+        times.add(time)
+        if "value" in key:
+            value = key["value"]
+            if property_name in ("rotation", "opacity"):
+                _finite_number(value, "value")
+            else:
+                if not isinstance(value, list) or len(value) not in (2, 3):
+                    raise ValueError(f"{property_name} requires a two- or three-component value")
+                if dimensions is not None and len(value) != dimensions:
+                    raise ValueError("All keyframe values must have the same dimensions")
+                dimensions = len(value)
+                for component in value:
+                    _finite_number(component, "value component")
+        for field in key.keys() & _INTERPOLATION_FIELDS:
+            if key[field] not in ("LINEAR", "BEZIER", "HOLD"):
+                raise ValueError(f"Invalid {field}: expected LINEAR, BEZIER, or HOLD")
+        for field in key.keys() & _EASE_FIELDS:
+            ease = key[field]
+            if isinstance(ease, list):
+                # CEP checks the exact scale dimensions against the property type.
+                valid_counts = (2, 3) if property_name == "scale" else (1,)
+                if len(ease) not in valid_counts:
+                    raise ValueError(f"Invalid {field} dimensions for {property_name}")
+            for entry in ease if isinstance(ease, list) else [ease]:
+                if not isinstance(entry, dict) or entry.keys() - {"speed", "influence"}:
+                    raise ValueError(f"{field} requires an ease object or array of ease objects")
+                _finite_number(entry.get("speed", 0), "speed")
+                _finite_number(entry.get("influence"), "influence")
+                if not 0.1 <= entry["influence"] <= 100:
+                    raise ValueError("Ease influence must be between 0.1 and 100")
+
+
+def _keyframe_layer(app: Any, composition_id: int, layer_id: int, property_name: str) -> Any:
+    if property_name not in _TRANSFORM_PROPERTIES:
+        raise ValueError(f"Unsupported transform property: {property_name}")
+    app.require_method("layer", "getKeyframes")
+    return _layer_by_id(_composition_by_id(app, composition_id), layer_id)
+
+
+def _keyframe_data(layer: Any, property_name: str) -> dict[str, Any]:
+    return {
+        "composition_id": layer.comp_id,
+        "layer_id": layer.id,
+        "property_name": property_name,
+        "keyframes": layer.get_keyframes(property_name),
+    }
+
+
+def get_transform_keyframes(
+    composition_id: int, layer_id: int, property_name: str, *, app_factory=AfterEffects
+) -> dict[str, Any]:
+    layer = _keyframe_layer(app_factory(), composition_id, layer_id, property_name)
+    return _keyframe_data(layer, property_name)
+
+
+def set_transform_keyframes(
+    composition_id: int,
+    layer_id: int,
+    property_name: str,
+    keyframes: list[dict[str, Any]],
+    *,
+    app_factory=AfterEffects,
+) -> dict[str, Any]:
+    _validate_keyframes(property_name, keyframes)
+    app = app_factory()
+    # AdobePy checks setKeyframesWithOptions for any curve fields. Plain
+    # time/value edits use the legacy method without an SDK capability check.
+    if all(key.keys() == {"time", "value"} for key in keyframes):
+        app.require_method("layer", "setKeyframes")
+    layer = _keyframe_layer(app, composition_id, layer_id, property_name)
+    if layer.locked:
+        raise HostScriptError("Cannot edit keyframes on a locked layer")
+    updated = layer.set_keyframes(property_name, keyframes)
+    if updated.id != layer_id or updated.comp_id != composition_id:
+        raise HostScriptError("Layer identity changed during the write. Inspect before retrying")
+    try:
+        result = _keyframe_data(updated, property_name)
+    except AdobePythonError as exc:
+        raise HostScriptError(
+            f"Keyframes were written but readback failed. Inspect before retrying. {exc}"
+        ) from exc
+    if not result["keyframes"]:
+        raise HostScriptError("No keys returned after the write. Inspect before retrying")
+    return result
 
 
 def _render_item_data(item: Any) -> dict[str, Any]:
@@ -935,6 +1078,7 @@ __all__ = [
     "create_composition",
     "create_layer",
     "evaluate_extend_script",
+    "get_transform_keyframes",
     "import_file",
     "inspect_composition",
     "inspect_layer",
@@ -946,5 +1090,6 @@ __all__ = [
     "queue_composition",
     "save_frame_png",
     "save_project",
+    "set_transform_keyframes",
     "update_layer",
 ]

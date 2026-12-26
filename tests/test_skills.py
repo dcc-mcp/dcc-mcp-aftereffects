@@ -351,6 +351,21 @@ SKILLS_ROOT = Path(__file__).parents[1] / "src" / "dcc_mcp_aftereffects" / "skil
             {"layer_type": "text", "text": "Hello"},
         ),
         (
+            "aftereffects-layers/scripts/get_transform_keyframes.py",
+            "get_transform_keyframes",
+            {"composition_id": 1, "layer_id": 10, "property_name": "opacity"},
+        ),
+        (
+            "aftereffects-layers/scripts/set_transform_keyframes.py",
+            "set_transform_keyframes",
+            {
+                "composition_id": 1,
+                "layer_id": 10,
+                "property_name": "opacity",
+                "keyframes": [{"time": 0, "outEase": {"influence": 65}}],
+            },
+        ),
+        (
             "aftereffects-layers/scripts/inspect_composition.py",
             "inspect_composition",
             {"composition": "Intro"},

@@ -17,5 +17,25 @@ metadata:
 
 # After Effects Layers
 
-Use typed layer tools for ordinary work. Resolve a composition and layer by id,
-index, or exact name. Inspect before mutation, then verify the returned layer.
+Use typed layer tools for ordinary work. Inspect before mutation, then verify
+the returned layer. Only tools with `composition` and `layer` selectors accept
+an index or exact name in place of an ID.
+
+## Transform keyframes
+
+Use `get_transform_keyframes` and `set_transform_keyframes` with the exact
+`composition_id` and `layer_id` from inspection. Both return the actual keys
+for `property_name`, including times in seconds, values, interpolation and ease.
+The write tool accepts one edit per time and preserves unrelated keys.
+
+For example, write `opacity` with `keyframes` set to
+`[{"time":0,"value":0},{"time":1,"value":100,"outInterpolation":"HOLD"}]`.
+Then pass `[{"time":0,"outEase":{"speed":0,"influence":65}}]` to adjust only
+the first key's outgoing curve. Ease implies `BEZIER` on that side unless
+overridden by `interpolation` or a more specific side setting. Spatial position
+uses one ease entry. For scale, use one ease object or one entry per component.
+
+Use a matching AdobePy CEP bridge with `layer.getKeyframes` and, for curves,
+`layer.setKeyframesWithOptions`. Writing values can retime roving keys. Write
+values first and use the returned times for curve edits. After a failed or
+timed-out write, inspect the keys before retrying.
