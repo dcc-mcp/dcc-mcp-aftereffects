@@ -366,6 +366,16 @@ SKILLS_ROOT = Path(__file__).parents[1] / "src" / "dcc_mcp_aftereffects" / "skil
             },
         ),
         (
+            "aftereffects-layers/scripts/create_structure_layer.py",
+            "create_structure_layer",
+            {"composition_id": 15, "layer_type": "null", "duration": 3},
+        ),
+        (
+            "aftereffects-layers/scripts/update_layer_structure.py",
+            "update_layer_structure",
+            {"composition_id": 15, "layer_id": 25, "parent_id": None},
+        ),
+        (
             "aftereffects-layers/scripts/inspect_composition.py",
             "inspect_composition",
             {"composition": "Intro"},
