@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.11.1](https://github.com/dcc-mcp/dcc-mcp-aftereffects/compare/v0.11.0...v0.11.1) (2026-12-26)
+
+
+### Documentation
+
+* refresh the generated DCC Buddy host matrix pointer ([#59](https://github.com/dcc-mcp/dcc-mcp-aftereffects/issues/59)) ([d03c0c7](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/d03c0c7176d3a83c432d25c7ba416874cccd352b))
+
 ## [0.11.0](https://github.com/dcc-mcp/dcc-mcp-aftereffects/compare/v0.10.0...v0.11.0) (2026-12-25)
 
 
