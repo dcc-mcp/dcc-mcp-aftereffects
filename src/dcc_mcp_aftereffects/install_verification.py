@@ -16,6 +16,7 @@ from typing import Any, Callable, Mapping
 from .host_identity import list_host_process_pids
 from .install_contract import EXIT_OK, EXIT_VERIFY, SCHEMA_VERSION
 from .install_discovery import (
+    MIN_ADOBEPY_VERSION,
     PreflightError,
     _version_key,
     host_process_executable,
@@ -869,7 +870,8 @@ def receipt_runtime_binding(
         cli_version = str(bridge["version"])
         if not _bounded_text(host_path, 4_096) or not _bounded_text(host_version, 256):
             return None
-        if not _bounded_text(target, 128) or not _bounded_text(cli_version, 256):
+        # Legacy receipts remain valid for migration but cannot establish readiness.
+        if not _bounded_text(target, 128) or cli_version != str(MIN_ADOBEPY_VERSION):
             return None
         if broker_url is not None and not _bounded_text(str(broker_url), 4_096):
             return None

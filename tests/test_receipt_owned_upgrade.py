@@ -383,6 +383,48 @@ def _readiness_with_process_probe(resolved, *, broker_executable=None, host_star
     return status, process_probe
 
 
+@pytest.mark.parametrize("version", ["0.12.0", "0.14.2"])
+def test_server_requires_both_receipt_and_broker_upgrade(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, version: str
+) -> None:
+    resolved, _ = _installed_receipt_bytes(tmp_path)
+    legacy = _legacy_bridge_identity(tmp_path, version)
+    receipt = _read_receipt(resolved.receipt_path)
+    receipt.update(bridge=legacy, bridge_identity=legacy)
+    _write_receipt(resolved.receipt_path, receipt)
+
+    # Let the server resolve and read the on-disk receipt on every sample.
+    monkeypatch.setenv("DCC_MCP_AFTEREFFECTS_STATE_DIR", str(resolved.receipt_path.parent.parent))
+    monkeypatch.setenv("DCC_MCP_AFTEREFFECTS_EXTENSION_DIR", str(resolved.extension_path))
+    status, observe = _readiness_with_process_probe(
+        resolved, broker_executable=legacy["executable"]
+    )
+    status.identity["broker"]["version"] = version
+    server = AfterEffectsMcpServer(
+        gateway_port=0,
+        config=AfterEffectsConfig(),
+        readiness_probe=lambda **_kwargs: status,
+        process_probe=lambda pid: observe(pid),
+    )
+
+    # The old broker matches the old receipt, but neither matches this adapter.
+    assert server._sample_bridge().ready is False
+    assert server._readiness.probe.report()["dcc"] is False
+    assert server._receipt_binding() == (None, True)
+
+    _, upgrade_exit = run_lifecycle(
+        InstallRequest("upgrade", as_json=True, yes=True),
+        resolved=resolved,
+        dependencies=healthy_dependencies(BridgeRunner()),
+    )
+    assert upgrade_exit == EXIT_OK
+    assert server._sample_bridge().ready is False
+
+    status, observe = _readiness_with_process_probe(resolved)
+    assert server._sample_bridge().ready is True
+    assert server._readiness.probe.report()["dcc"] is True
+
+
 def test_server_rejects_stale_process_identity(tmp_path: Path) -> None:
     """A ready RPC whose PID identity cannot be independently observed must stay red."""
     resolved = resolved_install(tmp_path)
