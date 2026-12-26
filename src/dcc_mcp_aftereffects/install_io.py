@@ -492,6 +492,8 @@ def run_adobepy_install_bridge(
     try:
         completed = runner(
             command,
+            # AdobePy searches cwd before its own bundle for bridge templates.
+            cwd=cli.parent,
             env=environment,
             capture_output=True,
             text=True,
@@ -1846,6 +1848,11 @@ def commit_staged_install(
             raise error
     try:
         staged_manifest = file_manifest(staged)
+        expected_cep = receipt.get("bridge_identity", {}).get("cep_manifest_sha256")
+        if expected_cep is not None:
+            static_files = [e for e in staged_manifest if e["path"] != "adobepy.config.js"]
+            if manifest_digest(static_files) != expected_cep:
+                raise InstallIoError("The staged CEP payload differs from the audited release")
         staged_payload_identities, staged_payload_leases = _acquire_payload_file_leases(
             staged,
             staged_manifest,

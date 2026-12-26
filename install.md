@@ -22,24 +22,27 @@ point and do not claim catalog installation is complete.
 - **Python:** 3.9 or newer for the adapter sidecar; this is not After Effects'
   embedded ExtendScript runtime.
 - **dcc-mcp-core:** `>=0.22.2,<1.0.0` in the selected Python environment.
-- **adobepy:** Python SDK 0.14.2 plus the matching audited `adobepy` CLI binary.
+- **adobepy:** Python SDK 0.18.0 plus the matching audited `adobepy` CLI binary.
 - **Authentication:** one non-empty `ADOBEPY_TOKEN` shared by the broker and
   CEP bridge.
 - **Permissions:** write access to the current user's CEP extension and
   DCC Buddy state directories.
 
 The PyPI `adobepy` wheel contains the Python SDK, not the Rust CLI. On Windows,
-use the official `adobepy-v0.14.2` release asset
-`adobepy-0.14.2-windows-x64.zip`. The adapter pins its published archive SHA-256
-`13c2b419c4daaff4b62f4db51b9445d64082f62edc5dce99d21c11743211a3ca`
+use the official `adobepy-v0.18.0` release asset
+`adobepy-0.18.0-windows-x64.zip`. The adapter pins its published archive SHA-256
+`db3376c35ffbf94e44033cac655ec47c2354714004b6e068d601ced42de308dc`
 and the extracted `bin/adobepy.exe` SHA-256
-`2dcfc30f77bb2270da63ce4c5ea85af92b3fe11fdd4c0ed5d1fbc63d7acd648c`.
+`ae59c50426e65d9383f45df968cb97cbbe75eb9d2f1f2db8eb270c419b7da6e0`.
 Set `ADOBEPY_CLI` to that executable. An optional `ADOBEPY_CLI_SHA256` must equal
 the pinned executable digest; it cannot introduce a new trust root. The
 package-owned digest map binds the selected versioned asset, bounded manifest,
 and CLI bytes to fixed SHA-256, byte size, and layout. Remediation verifies each
 bound value and fails closed after download before installing mismatched bytes.
-An adjacent manifest alone is not trust. No macOS CLI release is currently
+The installer runs from the verified CLI directory and checks the staged
+CEP manifest against the Windows archive before committing. Only the generated
+`adobepy.config.js` is excluded from that release digest. The install receipt
+covers the entire extension, including that configuration. No macOS CLI release is currently
 allowlisted, so install and upgrade there fail closed with exit `20`; the adapter
 never copies an unverified bridge.
 
@@ -187,8 +190,8 @@ verification guarantees.
    closed instead of treating a broker socket or manual UI claim as readiness.
 
 The official CEP layout is `CSXS/manifest.xml`. The adapter consumes adobepy
-0.14.2's validated typed runtime identity and uses canonical OS process-start
-tokens. AdobePy 0.14.2 attests After Effects CEP sessions through the shared
+0.18.0's validated typed runtime identity and uses canonical OS process-start
+tokens. AdobePy 0.18.0 attests After Effects CEP sessions through the shared
 typed runtime-identity contract (upstream fix #107); older 0.12.0 builds
 rejected the same claim as `ERROR_IDENTITY_UNAVAILABLE`. This adapter binds the
 attestation to the independently observed host process and its receipted CEP
@@ -231,7 +234,7 @@ Use the adapter-owned `attach` verb instead:
    digest atomically (rolling back `adobepy.config.js` if the receipt write
    fails). `ADOBEPY_TOKEN` is not required for `attach`; `ADOBEPY_CLI` is still
    required so receipt ownership can be verified.
-4. Open or reload **Window > Extensions > DCC Buddy / AdobePy Bridge** inside
+4. Open or reload **Window > Extensions > DCC-MCP / AdobePy Bridge** inside
    that After Effects instance so CEP loads the updated `adobepy.config.js`.
 5. Run `dcc-mcp-aftereffects verify --json` (and `dccmcp wait-ready`).
 
@@ -242,7 +245,7 @@ identity, so readiness intentionally fails closed until you re-run `attach
 ### Find the bridge panel
 
 After Effects exposes CEP panels through **Window > Extensions**. Look for
-**DCC Buddy / AdobePy Bridge** with this adapter's pinned adobepy 0.14.2
+**DCC-MCP / AdobePy Bridge** with this adapter's pinned adobepy 0.18.0
 template. An older template may label it **adobepy Bridge**; inspect the installed
 `CSXS/manifest.xml` instead of assuming a version from its label. This is an
 extension entry, not a custom top-level DCC Buddy menu.
@@ -277,7 +280,11 @@ message but never the token.
 
 ## Upgrade
 
-Upgrade the Python wheel first, inspect the host change, then execute:
+Keep the same Python and host paths. Upgrade the wheel and point `ADOBEPY_CLI`
+at the matching 0.18.0 bundle. Coordinate any shared broker restart with other
+clients first. Verification requires that exact broker executable and version.
+The 0.12.0 and 0.14.2 pins remain available to validate prior receipts during
+migration. Preview the plan before applying it:
 
 ```text
 python -m pip install --upgrade dcc-mcp-aftereffects
@@ -324,7 +331,7 @@ extensions, the broker, and adobepy remain operator-owned.
 
 On a refused connection or session, `verify` and the Bridge panel show the
 broker's public-safe rejection reason (numeric `code`, `message`, and
-`data.missingFields` when present). On `adobepy 0.14.2`, a missing
+`data.missingFields` when present). On `adobepy 0.18.0`, a missing
 `__ADOBEPY_HOST_IDENTITY` launch context returns `-32010` with
 `missingFields: host.pid, host.processStartIdentity, host.executablePath,
 host.profileId` (replacing the older pre-0.14.2 `adapterOwnedLaunchReceipt`

@@ -1075,6 +1075,7 @@ def _resolve_public_install(
             "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
             "manifest_bytes": str(len(manifest_bytes)),
             "archive_sha256": "a" * 64,
+            "cep_manifest_sha256": "b" * 64,
             "release_tag": f"adobepy-v{version}",
             "asset": f"adobepy-{version}-windows-x64.zip",
         },
@@ -1169,6 +1170,7 @@ def test_public_preflight_binds_host_python_core_schema_and_cli_provenance(
     assert resolved.core_version == importlib.metadata.version("dcc-mcp-core")
     assert resolved.bridge_identity["executable"] == str(resolved.adobepy_cli)
     assert len(resolved.bridge_identity["sha256"]) == 64
+    assert resolved.bridge_identity["cep_manifest_sha256"] == "b" * 64
     assert resolved.target == "ae-test"
 
 
@@ -1535,7 +1537,7 @@ def test_python_module_byte_drift_stops_before_staging_or_installer(
         for key, distribution, version in (
             ("adapter", "dcc-mcp-aftereffects", "0.7.0"),
             ("core", "dcc-mcp-core", "0.20.21"),
-            ("adobepy", "adobepy", "0.14.2"),
+            ("adobepy", "adobepy", "0.18.0"),
         )
     }
     resolved = replace(resolved_install(tmp_path), python_modules=captured)
@@ -3356,8 +3358,8 @@ def test_acquire_failure_has_pinned_executable_windows_remediation(
         "-NonInteractive",
         "-Command",
     ]
-    assert "adobepy-v0.14.2" in acquire[4]
-    pins = install_discovery._PUBLISHED_ADOBEPY_RELEASES[("0.14.2", "windows-x64")]
+    assert "adobepy-v0.18.0" in acquire[4]
+    pins = install_discovery._PUBLISHED_ADOBEPY_RELEASES[("0.18.0", "windows-x64")]
     assert pins["archive_sha256"] in acquire[4]
     assert pins["cli_sha256"] in acquire[4]
     assert retry == [

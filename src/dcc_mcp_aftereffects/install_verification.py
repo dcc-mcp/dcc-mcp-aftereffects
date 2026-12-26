@@ -509,8 +509,10 @@ def installation_state(
         or not receipt_files_match(receipt, resolved.extension_path)
     ):
         return "partial", receipt
+    # A legacy receipt proves ownership for upgrade, not compatibility for attach/verify.
     if require_current_python and (
-        not resolved.python_modules
+        _receipt_bridge_is_legacy(receipt_bridge, resolved)
+        or not resolved.python_modules
         or receipt.get("python_modules") != dict(resolved.python_modules)
     ):
         return "partial", receipt

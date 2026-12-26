@@ -20,6 +20,7 @@ from dcc_mcp_aftereffects.install_discovery import (
     capture_python_modules,
     default_extension_path,
 )
+from dcc_mcp_aftereffects.install_io import file_manifest, manifest_digest
 from dcc_mcp_aftereffects.install_models import InstallRequest, ResolvedInstall
 from dcc_mcp_aftereffects.install_service import LifecycleDependencies, run_lifecycle
 from dcc_mcp_aftereffects.runtime import AfterEffectsStatus
@@ -66,7 +67,7 @@ def _python_module_identities(tmp_path: Path) -> dict[str, object]:
     for key, distribution, version, package in (
         ("adapter", "dcc-mcp-aftereffects", "0.7.0", "dcc_mcp_aftereffects"),
         ("core", "dcc-mcp-core", "0.20.21", "dcc_mcp_core"),
-        ("adobepy", "adobepy", "0.14.2", "adobe.after_effects"),
+        ("adobepy", "adobepy", "0.18.0", "adobe.after_effects"),
     ):
         relative = Path(*package.split(".")) / "__init__.py"
         module = root / relative
@@ -125,7 +126,7 @@ def resolved_install(
     )
     signature_helper.parent.mkdir(parents=True)
     signature_helper.write_bytes(b"powershell")
-    bridge_bundle = tmp_path / "adobepy-0.14.2-windows-x64"
+    bridge_bundle = tmp_path / "adobepy-0.18.0-windows-x64"
     bridge_cli = bridge_bundle / "bin" / "adobepy.exe"
     bridge_cli.parent.mkdir(parents=True)
     bridge_cli.write_bytes(b"cli")
@@ -134,7 +135,7 @@ def resolved_install(
         json.dumps(
             {
                 "name": "adobepy",
-                "version": "0.14.2",
+                "version": "0.18.0",
                 "runtime": "windows-x64",
                 "includes": ["bin/adobepy.exe"],
             }
@@ -160,7 +161,7 @@ def resolved_install(
         target="default",
         bridge_identity={
             "executable": str(bridge_cli.resolve()),
-            "version": "0.14.2",
+            "version": "0.18.0",
             "runtime": "windows-x64",
             "bytes": len(cli_bytes),
             "sha256": hashlib.sha256(cli_bytes).hexdigest(),
@@ -210,7 +211,7 @@ def healthy_dependencies(runner: BridgeRunner) -> LifecycleDependencies:
                 "bridge_kind": "cep",
                 "target": resolved.target,
                 "host_version": resolved.host_version,
-                "bridge_version": "0.14.2",
+                "bridge_version": "0.1.0",
                 "host_pid": host_pid,
                 "process_start_identity": "test-host-start:41001",
                 "process_executable": str(resolved.host_path),
@@ -223,7 +224,7 @@ def healthy_dependencies(runner: BridgeRunner) -> LifecycleDependencies:
                     "pid": broker_pid,
                     "process_start_identity": "test-broker-start:41002",
                     "executable": str(resolved.adobepy_cli),
-                    "version": "0.14.2",
+                    "version": "0.18.0",
                     "instance_id": "adobepy-test-instance",
                 },
             },
@@ -370,6 +371,7 @@ def test_install_round_trip_uses_env_token_and_reaches_typed_readiness(tmp_path,
 
     command, kwargs = runner.calls[0]
     assert "--token" not in command
+    assert kwargs["cwd"] == resolved.adobepy_cli.parent
     assert secret not in " ".join(command)
     assert kwargs["env"]["ADOBEPY_TOKEN"] == secret
     config_entry = next(item for item in receipt["files"] if item["path"] == "adobepy.config.js")
@@ -379,6 +381,44 @@ def test_install_round_trip_uses_env_token_and_reaches_typed_readiness(tmp_path,
     assert secret not in json.dumps(receipt)
     for report in (install_report, status_report, verify_report, uninstall_report):
         assert secret not in json.dumps(report)
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_staged_cep_must_match_pinned_release_before_commit(tmp_path, stale):
+    resolved = resolved_install(tmp_path)
+    runner = BridgeRunner()
+    sample = tmp_path / "sample"
+    runner(["--dest", str(sample)], env={"ADOBEPY_TOKEN": "different-token"})
+    expected = manifest_digest(
+        [e for e in file_manifest(sample) if e["path"] != "adobepy.config.js"]
+    )
+    resolved = replace(
+        resolved,
+        bridge_identity={**resolved.bridge_identity, "cep_manifest_sha256": expected},
+    )
+
+    def stage(command, **kwargs):
+        result = runner(command, **kwargs)
+        if stale:
+            root = Path(command[command.index("--dest") + 1])
+            (root / "CSXS" / "manifest.xml").write_bytes(b"<Stale/>")
+        return result
+
+    report, code = run_lifecycle(
+        InstallRequest("install", as_json=True, yes=True),
+        resolved=resolved,
+        dependencies=healthy_dependencies(stage),
+    )
+    if stale:
+        assert code == EXIT_INSTALL
+        assert "CEP payload" in report["verify"]["failure_reason"]
+        assert not resolved.extension_path.exists()
+        assert not resolved.receipt_path.exists()
+    else:
+        assert code == EXIT_OK
+        assert resolved.token in (resolved.extension_path / "adobepy.config.js").read_text(
+            encoding="utf-8"
+        )
 
 
 def test_external_installer_output_that_leaks_the_token_fails_closed(tmp_path):

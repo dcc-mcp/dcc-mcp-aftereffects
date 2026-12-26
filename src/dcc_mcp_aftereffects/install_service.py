@@ -972,7 +972,7 @@ def _attach(
 
     reload_reason = (
         "Host identity bound; open or reload Window > Extensions > "
-        "DCC Buddy / AdobePy Bridge in the attached After Effects instance and run verify"
+        "DCC-MCP / AdobePy Bridge in the attached After Effects instance and run verify"
     )
     report = build_report(
         resolved,
