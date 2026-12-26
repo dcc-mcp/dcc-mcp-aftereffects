@@ -23,6 +23,7 @@ from .install_discovery import (
     published_adobepy_release,
     recapture_host_attestation,
     recapture_python_modules,
+    trusted_host_attestation,
 )
 from .install_io import (
     read_receipt,
@@ -892,6 +893,19 @@ def receipt_artifact_present(
     return read(receipt_path) is not None or receipt_path.exists() or receipt_path.is_symlink()
 
 
+def _receipt_host_version_matches(binding: Mapping[str, Any], runtime: str) -> bool:
+    product = binding["host_version"]
+    _version_key(product)  # A receipt cannot claim the suffix as part of ProductVersion.
+    if runtime == product:
+        return True
+    recorded = binding.get("host_identity", {})
+    if not _host_version_matches(runtime, product, recorded):
+        return False
+    # The receipt cannot vouch for its own build number or select the signature helper.
+    signed = trusted_host_attestation(Path(binding["host_path"]), "win32")
+    return signed is not None and signed == recorded
+
+
 def receipt_binding_matches_status(binding: Mapping[str, Any], status: AfterEffectsStatus) -> bool:
     """Check a ready status against the receipt's trusted host and bridge binding.
 
@@ -912,16 +926,14 @@ def receipt_binding_matches_status(binding: Mapping[str, Any], status: AfterEffe
             and identity.get("bridge_kind") == "cep"
             and identity.get("target") == binding["target"]
             and identity.get("host_version") == status.version
-            and _host_version_matches(
-                status.version, binding["host_version"], binding.get("host_identity", {})
-            )
             and status.target == binding["target"]
             and _same_path(identity.get("process_executable"), expected_host)
             and _same_path(identity.get("plugin_root"), binding["extension_path"])
             and broker.get("version") == binding["bridge"]["version"]
             and _bounded_text(str(broker.get("executable")), 4_096)
+            and _receipt_host_version_matches(binding, status.version)
         )
-    except (KeyError, TypeError, ValueError, OSError):
+    except (KeyError, TypeError, ValueError, OSError, PreflightError):
         return False
 
 
