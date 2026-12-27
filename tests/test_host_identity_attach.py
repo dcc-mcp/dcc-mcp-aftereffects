@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from test_adobepy_compat import identity_wire
 from test_install_lifecycle import BridgeRunner, healthy_dependencies, resolved_install
 
-from dcc_mcp_aftereffects import cli
+from dcc_mcp_aftereffects import cli, install_discovery
 from dcc_mcp_aftereffects.host_identity import (
     HOST_IDENTITY_END,
     HOST_IDENTITY_START,
@@ -21,11 +22,15 @@ from dcc_mcp_aftereffects.host_identity import (
 )
 from dcc_mcp_aftereffects.install_contract import EXIT_INSTALL, EXIT_OK, EXIT_PREFLIGHT
 from dcc_mcp_aftereffects.install_discovery import host_process_executable
+from dcc_mcp_aftereffects.install_io import read_receipt, write_receipt
 from dcc_mcp_aftereffects.install_models import InstallRequest
 from dcc_mcp_aftereffects.install_reporting import retry_command
 from dcc_mcp_aftereffects.install_service import run_lifecycle
 from dcc_mcp_aftereffects.install_verification import (
+    _same_path,
+    _validate_runtime_identity,
     installation_state,
+    receipt_bound_runtime_identity_valid,
     receipt_runtime_binding,
 )
 from dcc_mcp_aftereffects.runtime import AfterEffectsStatus
@@ -563,3 +568,134 @@ def test_read_owned_config_rejects_oversized_and_symlink(tmp_path: Path):
         link.symlink_to(target)
         with pytest.raises(HostIdentityError, match="link or reparse"):
             read_owned_config(link)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows verbatim drive paths")
+def test_broker_verbatim_path_requires_the_same_drive_path_and_file(tmp_path):
+    broker = tmp_path / "adobepy.exe"
+    broker.write_bytes(b"broker")
+    verbatim = "\\\\?\\" + str(broker)
+    assert _same_path(verbatim, broker)
+    assert _same_path(broker, verbatim)
+    other = tmp_path / "other.exe"
+    other.write_bytes(b"broker")
+    assert not _same_path(verbatim, other)
+    assert not _same_path("\\\\.\\" + str(broker), broker)
+
+
+@pytest.mark.parametrize(
+    ("product", "build", "runtime", "matches"),
+    [
+        ("25.6.4", 3, "25.6.4x3", True),
+        ("25.6.0", 101, "25.6x101", True),
+        ("25.6.4", 4, "25.6.4x3", False),
+        ("25.6.4", 3, "25.6x3", False),
+        ("25.6.4", 3, "25.6.4x03", False),
+        ("25.6.4", 3, "25.6.4x3rc", False),
+        ("25.6.4", None, "25.6.4x3", False),
+    ],
+)
+def test_signed_build_matches_both_verify_and_receipt_readiness(
+    tmp_path, monkeypatch, product, build, runtime, matches
+):
+    resolved = resolved_install(tmp_path)
+    evidence = {**resolved.host_identity, "version": product}
+    if build is not None:
+        evidence["windows_build"] = build
+    monkeypatch.setattr(
+        "dcc_mcp_aftereffects.install_verification.trusted_host_attestation",
+        lambda path, platform: (
+            evidence if path == resolved.host_path and platform == "win32" else None
+        ),
+    )
+    resolved = replace(resolved, host_version=product, host_identity=evidence)
+    dependencies = healthy_dependencies(BridgeRunner())
+    status = dependencies.readiness_probe(resolved)
+    resolved.extension_path.mkdir(parents=True)
+    (resolved.extension_path / "manifest.xml").write_bytes(b"<test/>")
+    status = replace(status, version=runtime, identity={**status.identity, "host_version": runtime})
+    binding = {
+        "host_path": resolved.host_path,
+        "host_version": product,
+        "host_identity": evidence,
+        "target": resolved.target,
+        "extension_path": resolved.extension_path,
+        "bridge": resolved.bridge_identity,
+    }
+    probe = dependencies.process_probe
+    assert _validate_runtime_identity(status, resolved, probe)[0] is matches
+    assert receipt_bound_runtime_identity_valid(binding, status, probe) is matches
+    mismatched = replace(status, version=product)
+    assert not _validate_runtime_identity(mismatched, resolved, probe)[0]
+    assert not receipt_bound_runtime_identity_valid(binding, mismatched, probe)
+
+
+def test_attach_refreshes_old_receipt_build_only_for_unchanged_binary(tmp_path, monkeypatch):
+    resolved, dependencies = _install_fresh(tmp_path)
+    evidence = {**resolved.host_identity, "windows_build": 3}
+    current = replace(resolved, host_identity=evidence)
+    assert installation_state(current)[0] == "installed"
+    foreign = {**evidence, "host": {**evidence["host"], "sha256": "0" * 64}}
+    assert installation_state(replace(current, host_identity=foreign))[0] == "partial"
+    status = dependencies.readiness_probe(current)
+    version = current.host_version + "x3"
+    status = replace(status, version=version, identity={**status.identity, "host_version": version})
+    monkeypatch.setattr(
+        "dcc_mcp_aftereffects.install_verification.trusted_host_attestation",
+        lambda path, platform: evidence,
+    )
+    old = receipt_runtime_binding(current.extension_path, current.receipt_path)
+    assert not receipt_bound_runtime_identity_valid(old, status, dependencies.process_probe)
+    _, code = run_lifecycle(
+        InstallRequest("attach", as_json=True, yes=True, pid=41001),
+        resolved=current,
+        dependencies=dependencies,
+    )
+    assert code == EXIT_OK
+    binding = receipt_runtime_binding(current.extension_path, current.receipt_path)
+    assert binding["host_identity"]["windows_build"] == 3
+    assert receipt_bound_runtime_identity_valid(binding, status, dependencies.process_probe)
+    assert (
+        installation_state(replace(current, host_identity={**evidence, "windows_build": 4}))[0]
+        == "partial"
+    )
+
+
+def test_receipt_build_requires_current_signed_files(tmp_path, monkeypatch):
+    resolved, deps = _install_fresh(tmp_path)
+    host = resolved.host_path
+    helper = Path(resolved.host_identity["signature_helper"]["path"])
+    monkeypatch.setattr(install_discovery, "_windows_directory", lambda: tmp_path / "Windows")
+    monkeypatch.setattr(install_discovery, "_win_verify_trust", lambda path: path == helper)
+    monkeypatch.setattr(
+        install_discovery, "_verified_host_evidence", lambda *_: (resolved.host_version, {}, 3)
+    )
+    signed = install_discovery.trusted_host_attestation(host, "win32")
+    assert signed is not None
+    receipt = read_receipt(resolved.receipt_path)
+    status = deps.readiness_probe(resolved)
+
+    def ready(evidence, version="24.6x3", product="24.6"):
+        write_receipt(
+            resolved.receipt_path, dict(receipt, host_identity=evidence, host_version=product)
+        )
+        binding = receipt_runtime_binding(resolved.extension_path, resolved.receipt_path)
+        live = replace(
+            status, version=version, identity={**status.identity, "host_version": version}
+        )
+        return binding is not None and receipt_bound_runtime_identity_valid(
+            binding, live, deps.process_probe
+        )
+
+    assert ready(signed)
+    assert not ready({**signed, "windows_build": 4}, "24.6x4")
+    assert not ready(signed, "24.6x4", "24.6x4")
+    for field in ("host", "signature_helper"):
+        assert not ready({k: v for k, v in signed.items() if k != field})
+        assert not ready({**signed, field: {**signed[field], "sha256": "0" * 64}})
+    with monkeypatch.context() as unavailable:
+        unavailable.setattr(install_discovery, "_windows_directory", lambda: None)
+        assert not ready(signed)
+        assert ready(signed, "24.6")
+    host.write_bytes(b"changed")
+    assert not ready(signed)
