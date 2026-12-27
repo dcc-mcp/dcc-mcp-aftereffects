@@ -539,6 +539,8 @@ def update_layer(
     relative_to: Any = None,
     app_factory=AfterEffects,
 ) -> dict[str, Any]:
+    if text is None and text_properties:
+        raise ValueError("text_properties requires text; provide text to update its style")
     app = app_factory()
     comp, composition_resolved_via = _resolve_composition(app, composition)
     value, layer_resolved_via = _resolve_layer(comp, layer)
