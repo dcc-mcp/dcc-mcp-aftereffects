@@ -191,7 +191,8 @@ only: readiness stays fail-closed until the bound CEP panel loads and passes
   items, create compositions, and run the motion-intro workflow.
 - `aftereffects-layers`: inspect compositions, layers, effects, masks, and text;
   create text, solid, footage, null, camera, light and empty shape layers.
-  Edit text, transforms, keyframes, stacking order, 3D switches and parenting.
+  Discover available and missing fonts; edit text or style without replacing words,
+  transforms, keyframes, stacking order, 3D switches and parenting.
   Use `get_transform_keyframes` and `set_transform_keyframes` with exact
   composition and layer IDs for per-side interpolation, temporal ease and
   keyframe readback.

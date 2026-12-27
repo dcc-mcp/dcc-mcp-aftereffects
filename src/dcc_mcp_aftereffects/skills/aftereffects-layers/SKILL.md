@@ -21,6 +21,20 @@ Use typed layer tools for ordinary work. Inspect before mutation, then verify
 the returned layer. Only tools with `composition` and `layer` selectors accept
 an index or exact name in place of an ID.
 
+## Font discovery and text style
+
+Use `list_fonts` to query AE's own available and missing/substituted fonts
+(AE 24.0+); use an available `postScriptName` for style edits.
+For `update_layer`, omit `text` and provide non-empty `text_properties` to
+preserve text, including each Source Text key. For example:
+`{"composition":12,"layer":34,"text_properties":{"fontSize":42,"fillColor":[1,0,0]}}`.
+The SDK requires AdobePy 0.19's matching CEP style capability; the result
+includes the native verified text and per-key values. Explicit `text: ""`
+still clears text. Empty styling alone does not edit text. Locked text,
+expressions, unsupported mixed ranges, and unavailable fonts are refused.
+After a failed write/readback, inspect before retrying; later mixed operations
+are not an atomic transaction.
+
 ## Transform keyframes
 
 Use `get_transform_keyframes` and `set_transform_keyframes` with the exact
