@@ -38,7 +38,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--pid",
         type=int,
         default=None,
-        help="Running After Effects PID to bind when running attach",
+        help="Running After Effects PID to bind during attach or upgrade",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return parser

@@ -102,7 +102,7 @@ dcc-mcp-aftereffects install --json --yes --dcc-path "<host>" --python "<python>
 # After launching After Effects manually, bind the running process identity:
 dcc-mcp-aftereffects attach --json --dry-run --dcc-path "<host>" --python "<python>"
 dcc-mcp-aftereffects attach --json --yes --dcc-path "<host>" --python "<python>"
-# Open or reload Window > Extensions > DCC Buddy / AdobePy Bridge, then verify:
+# Open or reload Window > Extensions > DCC-MCP / AdobePy Bridge, then verify:
 dcc-mcp-aftereffects verify --json --dcc-path "<host>" --python "<python>"
 ```
 
@@ -158,14 +158,14 @@ Set `ADOBEPY_TOKEN` to the same non-default token used when installing the bridg
 
 The adapter reports ready only after the target After Effects bridge advertises
 the complete typed/official-DOM contract, a real host version RPC succeeds, and
-trusted runtime identity is available. adobepy 0.14.2 attests After Effects CEP
+trusted runtime identity is available. adobepy 0.18.0 attests After Effects CEP
 identity through the shared runtime-identity contract; the adapter still binds
 that claim to the observed host process and its own receipt and fails closed on
 mismatch. A packaging/SDK update alone does not claim live-host acceptance.
 A broker process is stopped only when it was started by this adapter.
 
-Find the CEP panel under **Window > Extensions**. The pinned adobepy 0.14.2
-template calls it **DCC Buddy / AdobePy Bridge**; older templates may use
+Find the CEP panel under **Window > Extensions**. The pinned adobepy 0.18.0
+template calls it **DCC-MCP / AdobePy Bridge**; older templates may use
 **adobepy Bridge**. The installed manifest determines the label.
 A source change does not update this adapter's audited CLI pin or an existing
 extension. Opening the panel does not establish readiness. See
@@ -174,7 +174,7 @@ entry as a missing product feature.
 
 When a connection or session is refused, the panel, `verify` output, and
 readiness logs show the broker's public-safe rejection reason (numeric `code`,
-`message`, and `data.missingFields` when present). With `adobepy 0.14.2`, a
+`message`, and `data.missingFields` when present). With `adobepy 0.18.0`, a
 manually launched After Effects session without `__ADOBEPY_HOST_IDENTITY`
 returns `-32010` with `missingFields: host.pid, host.processStartIdentity,
 host.executablePath, host.profileId` (replacing the pre-0.14.2

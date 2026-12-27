@@ -33,16 +33,16 @@ def _write_receipt(path: Path, receipt: dict) -> None:
     path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
-def _legacy_bridge_identity(tmp_path: Path) -> dict:
-    """A verified official 0.12 CLI attestation from an older receipt."""
-    release = published_adobepy_release("0.12.0", "windows-x64")
+def _legacy_bridge_identity(tmp_path: Path, version: str = "0.12.0") -> dict:
+    """A verified official CLI attestation from an older receipt."""
+    release = published_adobepy_release(version, "windows-x64")
     assert release is not None
-    cli = tmp_path / "adobepy-0.12.0-windows-x64" / "bin" / "adobepy.exe"
+    cli = tmp_path / f"adobepy-{version}-windows-x64" / "bin" / "adobepy.exe"
     cli.parent.mkdir(parents=True)
     cli.write_bytes(b"legacy-cli")
     manifest = cli.parent.parent / "package-manifest.json"
     manifest.write_text(
-        json.dumps({"name": "adobepy", "version": "0.12.0", "runtime": "windows-x64"}),
+        json.dumps({"name": "adobepy", "version": version, "runtime": "windows-x64"}),
         encoding="utf-8",
     )
     physical = {
@@ -55,7 +55,7 @@ def _legacy_bridge_identity(tmp_path: Path) -> dict:
     }
     return {
         "executable": str(cli),
-        "version": "0.12.0",
+        "version": version,
         "runtime": "windows-x64",
         "bytes": int(release["cli_bytes"]),
         "sha256": release["cli_sha256"],
@@ -74,8 +74,11 @@ def _legacy_bridge_identity(tmp_path: Path) -> dict:
     }
 
 
-def test_legacy_receipt_is_validated_independently_and_upgrades(tmp_path: Path) -> None:
-    """A 0.12 receipt stays installed when a 0.14 CLI is selected for staging."""
+@pytest.mark.parametrize("version", ["0.12.0", "0.14.2"])
+def test_legacy_receipt_is_validated_independently_and_upgrades(
+    tmp_path: Path, version: str
+) -> None:
+    """Keep the previous receipt valid for upgrade with the current CLI."""
     resolved = resolved_install(tmp_path)
     install, install_exit = run_lifecycle(
         InstallRequest("install", as_json=True, yes=True),
@@ -85,7 +88,7 @@ def test_legacy_receipt_is_validated_independently_and_upgrades(tmp_path: Path) 
     assert install_exit == EXIT_OK
 
     receipt = _read_receipt(resolved.receipt_path)
-    legacy_bridge = _legacy_bridge_identity(tmp_path)
+    legacy_bridge = _legacy_bridge_identity(tmp_path, version)
     receipt["bridge"] = dict(legacy_bridge)
     receipt["bridge_identity"] = dict(legacy_bridge)
     _write_receipt(resolved.receipt_path, receipt)
@@ -93,6 +96,7 @@ def test_legacy_receipt_is_validated_independently_and_upgrades(tmp_path: Path) 
     # The receipt is owned and complete even though this run selected a different CLI.
     state, _ = installation_state(resolved)
     assert state == "installed"
+    assert installation_state(resolved, require_current_python=True)[0] == "partial"
 
     upgraded, upgrade_exit = run_lifecycle(
         InstallRequest("upgrade", as_json=True, yes=True),
@@ -102,7 +106,7 @@ def test_legacy_receipt_is_validated_independently_and_upgrades(tmp_path: Path) 
     assert upgrade_exit == EXIT_OK
     assert upgraded["plan"]["mode"] == "upgrade"
     new_receipt = _read_receipt(resolved.receipt_path)
-    assert new_receipt["bridge"]["version"] == "0.14.2"
+    assert new_receipt["bridge"]["version"] == "0.18.0"
     assert new_receipt["bridge_identity"] == new_receipt["bridge"]
 
 
@@ -122,8 +126,9 @@ def test_legacy_receipt_with_forged_bridge_identity_is_partial(tmp_path: Path) -
     assert state == "partial"
 
 
-def test_legacy_receipt_with_unverified_digests_is_partial(tmp_path: Path) -> None:
-    """A self-consistent but self-forged 0.12 snapshot must not migrate."""
+@pytest.mark.parametrize("version", ["0.12.0", "0.14.2"])
+def test_legacy_receipt_with_unverified_digests_is_partial(tmp_path: Path, version: str) -> None:
+    """A self-consistent but self-forged snapshot must not migrate."""
     resolved = resolved_install(tmp_path)
     _, install_exit = run_lifecycle(
         InstallRequest("install", as_json=True, yes=True),
@@ -132,7 +137,7 @@ def test_legacy_receipt_with_unverified_digests_is_partial(tmp_path: Path) -> No
     )
     assert install_exit == EXIT_OK
     receipt = _read_receipt(resolved.receipt_path)
-    forged = _legacy_bridge_identity(tmp_path)
+    forged = _legacy_bridge_identity(tmp_path, version)
     forged["sha256"] = hashlib.sha256(b"forged-cli").hexdigest()
     forged["bytes"] = len(b"forged-cli")
     receipt["bridge"] = dict(forged)
@@ -175,7 +180,10 @@ def test_same_version_receipt_must_match_selected_cli_digests(
     assert status_report["installation_state"] == "partial"
 
 
-def test_legacy_receipt_upgrade_rollback_preserves_old_receipt(tmp_path: Path) -> None:
+@pytest.mark.parametrize("version", ["0.12.0", "0.14.2"])
+def test_legacy_receipt_upgrade_rollback_preserves_old_receipt(
+    tmp_path: Path, version: str
+) -> None:
     resolved = resolved_install(tmp_path)
     _, install_exit = run_lifecycle(
         InstallRequest("install", as_json=True, yes=True),
@@ -184,7 +192,7 @@ def test_legacy_receipt_upgrade_rollback_preserves_old_receipt(tmp_path: Path) -
     )
     assert install_exit == EXIT_OK
     receipt = _read_receipt(resolved.receipt_path)
-    receipt["bridge"] = dict(_legacy_bridge_identity(tmp_path))
+    receipt["bridge"] = dict(_legacy_bridge_identity(tmp_path, version))
     receipt["bridge_identity"] = dict(receipt["bridge"])
     _write_receipt(resolved.receipt_path, receipt)
     old_receipt = resolved.receipt_path.read_bytes()
@@ -219,7 +227,7 @@ def test_runtime_binding_requires_adapter_owned_receipt(tmp_path: Path) -> None:
     assert binding is not None
     assert binding["host_path"] == resolved.host_path
     assert binding["target"] == resolved.target
-    assert binding["bridge"]["version"] == "0.14.2"
+    assert binding["bridge"]["version"] == "0.18.0"
 
 
 def _installed_receipt_bytes(tmp_path: Path) -> tuple[object, bytes]:
@@ -373,6 +381,48 @@ def _readiness_with_process_probe(resolved, *, broker_executable=None, host_star
         return {"ok": False}
 
     return status, process_probe
+
+
+@pytest.mark.parametrize("version", ["0.12.0", "0.14.2"])
+def test_server_requires_both_receipt_and_broker_upgrade(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, version: str
+) -> None:
+    resolved, _ = _installed_receipt_bytes(tmp_path)
+    legacy = _legacy_bridge_identity(tmp_path, version)
+    receipt = _read_receipt(resolved.receipt_path)
+    receipt.update(bridge=legacy, bridge_identity=legacy)
+    _write_receipt(resolved.receipt_path, receipt)
+
+    # Let the server resolve and read the on-disk receipt on every sample.
+    monkeypatch.setenv("DCC_MCP_AFTEREFFECTS_STATE_DIR", str(resolved.receipt_path.parent.parent))
+    monkeypatch.setenv("DCC_MCP_AFTEREFFECTS_EXTENSION_DIR", str(resolved.extension_path))
+    status, observe = _readiness_with_process_probe(
+        resolved, broker_executable=legacy["executable"]
+    )
+    status.identity["broker"]["version"] = version
+    server = AfterEffectsMcpServer(
+        gateway_port=0,
+        config=AfterEffectsConfig(),
+        readiness_probe=lambda **_kwargs: status,
+        process_probe=lambda pid: observe(pid),
+    )
+
+    # The old broker matches the old receipt, but neither matches this adapter.
+    assert server._sample_bridge().ready is False
+    assert server._readiness.probe.report()["dcc"] is False
+    assert server._receipt_binding() == (None, True)
+
+    _, upgrade_exit = run_lifecycle(
+        InstallRequest("upgrade", as_json=True, yes=True),
+        resolved=resolved,
+        dependencies=healthy_dependencies(BridgeRunner()),
+    )
+    assert upgrade_exit == EXIT_OK
+    assert server._sample_bridge().ready is False
+
+    status, observe = _readiness_with_process_probe(resolved)
+    assert server._sample_bridge().ready is True
+    assert server._readiness.probe.report()["dcc"] is True
 
 
 def test_server_rejects_stale_process_identity(tmp_path: Path) -> None:

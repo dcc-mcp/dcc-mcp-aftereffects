@@ -34,7 +34,7 @@ from .install_models import InstallRequest, ResolvedInstall
 MIN_HOST_VERSION = Version("24.0")
 MIN_PYTHON_VERSION = Version("3.9")
 MIN_CORE_VERSION = Version("0.22.2")
-MIN_ADOBEPY_VERSION = Version("0.14.2")
+MIN_ADOBEPY_VERSION = Version("0.18.0")
 _MAX_VERSION_LENGTH = 39
 _FINAL_VERSION = re.compile(
     r"(0|[1-9][0-9]{0,8})(?:\.(0|[1-9][0-9]{0,8}))?"
@@ -67,6 +67,17 @@ _PUBLISHED_ADOBEPY_RELEASES: dict[tuple[str, str], dict[str, str]] = {
         "archive_sha256": "13c2b419c4daaff4b62f4db51b9445d64082f62edc5dce99d21c11743211a3ca",
         "release_tag": "adobepy-v0.14.2",
         "asset": "adobepy-0.14.2-windows-x64.zip",
+    },
+    ("0.18.0", "windows-x64"): {
+        "cli_sha256": "ae59c50426e65d9383f45df968cb97cbbe75eb9d2f1f2db8eb270c419b7da6e0",
+        "cli_bytes": "4951040",
+        "manifest_sha256": "88d7a9a4628f77fcd687bff60e8c9dc87deb9e74b52fc6230cedbf0b7b4576d1",
+        "manifest_bytes": "815",
+        "archive_sha256": "db3376c35ffbf94e44033cac655ec47c2354714004b6e068d601ced42de308dc",
+        "release_tag": "adobepy-v0.18.0",
+        "asset": "adobepy-0.18.0-windows-x64.zip",
+        # manifest_digest(file_manifest(bridges/cep/after-effects)) excluding adobepy.config.js
+        "cep_manifest_sha256": "9c7a63e1c6beb6afca32d189fd91706f9ff7d3dd6eed5187cf7a6e152754d562",
     },
 }
 
@@ -1656,6 +1667,7 @@ def _bridge_cli_identity(environ: Mapping[str, str]) -> dict[str, Any] | None:
         "manifest_bytes": len(manifest_contents),
         "manifest_sha256": hashlib.sha256(manifest_contents).hexdigest(),
         "manifest_physical": manifest_identity["physical"],
+        "cep_manifest_sha256": release.get("cep_manifest_sha256"),
         "provenance": "official_checksum_release",
         "source": {
             "repository": "https://github.com/dcc-mcp/adobepy",

@@ -1,4 +1,4 @@
-"""Mandatory integration with the published adobepy 0.14 SDK (no live host)."""
+"""Mandatory integration with the published adobepy 0.18 SDK (no live host)."""
 
 import copy
 import ctypes
@@ -23,7 +23,7 @@ def identity_wire():
             "pid": 42,
             "processStartIdentity": "windows-filetime:133700000000000000",
             "executablePath": "C:/adobepy/bin/adobepy.exe",
-            "runtimeVersion": "0.14.2",
+            "runtimeVersion": "0.18.0",
             "instanceId": "11111111-1111-4111-8111-111111111111",
         },
         "host": {
@@ -70,13 +70,13 @@ class PublishedSdkClient(BrokerClient):
 
 
 def test_published_sdk_typed_attestation_reaches_adapter():
-    assert importlib.metadata.version("adobepy") == "0.14.2"
+    assert importlib.metadata.version("adobepy") == "0.18.0"
     client = PublishedSdkClient()
     status = probe_aftereffects(client=client)
     assert status.ready is True
     assert status.version == "24.6.2"
     assert status.identity == _normalize_runtime_identity(identity_wire())
-    assert status.identity["broker"]["version"] == "0.14.2"
+    assert status.identity["broker"]["version"] == "0.18.0"
     assert status.identity["bridge_version"] == "0.1.0"
     assert [path for path, _ in client.requests] == ["/v1/rpc", "/v1/runtime-identity"]
 
@@ -120,7 +120,7 @@ def test_typed_facade_attestation_reaches_readiness_without_live_host():
     status = probe_aftereffects(client=client, app_factory=AfterEffects)
     assert status.ready is True
     assert status.version == "24.6.2"
-    assert status.identity["broker"]["version"] == "0.14.2"
+    assert status.identity["broker"]["version"] == "0.18.0"
     assert [path for path, _ in client.requests] == ["/v1/rpc", "/v1/runtime-identity"]
 
 

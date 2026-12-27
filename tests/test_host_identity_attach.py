@@ -397,7 +397,7 @@ def test_install_attach_verify_end_to_end(tmp_path: Path):
             "profile_id": binding["profile_id"],
             "target": resolved.target,
             "bridge_kind": "cep",
-            "bridge_version": "0.14.2",
+            "bridge_version": "0.1.0",
             "instance_id": wire["bridge"]["instanceId"],
             "plugin_root": str(resolved.extension_path),
             "plugin_module_origin": str(module),
@@ -447,7 +447,7 @@ def test_attach_does_not_require_token_env_but_requires_cli(tmp_path: Path, monk
         for key, dist, ver in (
             ("adapter", "dcc-mcp-aftereffects", "0.10.0"),
             ("core", "dcc-mcp-core", "0.22.6"),
-            ("adobepy", "adobepy", "0.14.2"),
+            ("adobepy", "adobepy", "0.18.0"),
         )
     }
     fake_attestation = {
@@ -511,7 +511,7 @@ def test_attach_does_not_require_token_env_but_requires_cli(tmp_path: Path, monk
     cli_path.write_bytes(b"cli")
     monkeypatch.setattr(
         "dcc_mcp_aftereffects.install_discovery._bridge_cli_identity",
-        lambda _env: {"executable": str(cli_path), "version": "0.14.2"},
+        lambda _env: {"executable": str(cli_path), "version": "0.18.0"},
     )
     resolved = resolve_install(
         InstallRequest("attach", dcc_path=str(fake_host), python=str(fake_py)),
