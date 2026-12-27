@@ -74,7 +74,7 @@ def _legacy_bridge_identity(tmp_path: Path, version: str = "0.12.0") -> dict:
     }
 
 
-@pytest.mark.parametrize("version", ["0.12.0", "0.14.2"])
+@pytest.mark.parametrize("version", ["0.12.0", "0.14.2", "0.18.0"])
 def test_legacy_receipt_is_validated_independently_and_upgrades(
     tmp_path: Path, version: str
 ) -> None:
@@ -106,7 +106,7 @@ def test_legacy_receipt_is_validated_independently_and_upgrades(
     assert upgrade_exit == EXIT_OK
     assert upgraded["plan"]["mode"] == "upgrade"
     new_receipt = _read_receipt(resolved.receipt_path)
-    assert new_receipt["bridge"]["version"] == "0.18.0"
+    assert new_receipt["bridge"]["version"] == "0.19.0"
     assert new_receipt["bridge_identity"] == new_receipt["bridge"]
 
 
@@ -126,7 +126,7 @@ def test_legacy_receipt_with_forged_bridge_identity_is_partial(tmp_path: Path) -
     assert state == "partial"
 
 
-@pytest.mark.parametrize("version", ["0.12.0", "0.14.2"])
+@pytest.mark.parametrize("version", ["0.12.0", "0.14.2", "0.18.0"])
 def test_legacy_receipt_with_unverified_digests_is_partial(tmp_path: Path, version: str) -> None:
     """A self-consistent but self-forged snapshot must not migrate."""
     resolved = resolved_install(tmp_path)
@@ -180,7 +180,7 @@ def test_same_version_receipt_must_match_selected_cli_digests(
     assert status_report["installation_state"] == "partial"
 
 
-@pytest.mark.parametrize("version", ["0.12.0", "0.14.2"])
+@pytest.mark.parametrize("version", ["0.12.0", "0.14.2", "0.18.0"])
 def test_legacy_receipt_upgrade_rollback_preserves_old_receipt(
     tmp_path: Path, version: str
 ) -> None:
@@ -227,7 +227,7 @@ def test_runtime_binding_requires_adapter_owned_receipt(tmp_path: Path) -> None:
     assert binding is not None
     assert binding["host_path"] == resolved.host_path
     assert binding["target"] == resolved.target
-    assert binding["bridge"]["version"] == "0.18.0"
+    assert binding["bridge"]["version"] == "0.19.0"
 
 
 def _installed_receipt_bytes(tmp_path: Path) -> tuple[object, bytes]:
@@ -383,7 +383,7 @@ def _readiness_with_process_probe(resolved, *, broker_executable=None, host_star
     return status, process_probe
 
 
-@pytest.mark.parametrize("version", ["0.12.0", "0.14.2"])
+@pytest.mark.parametrize("version", ["0.12.0", "0.14.2", "0.18.0"])
 def test_server_requires_both_receipt_and_broker_upgrade(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, version: str
 ) -> None:

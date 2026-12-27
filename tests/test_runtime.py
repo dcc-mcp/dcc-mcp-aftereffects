@@ -39,6 +39,19 @@ def test_probe_requires_complete_bridge_contract():
     assert "missing bridge methods" in status.reason
 
 
+def test_probe_rejects_018_cep_capabilities_before_host_call():
+    from unittest.mock import Mock
+
+    methods = dict(REQUIRED_METHODS)
+    methods["text"] = ("getSourceText", "setSourceText")
+    client = SimpleNamespace(capabilities=lambda: capability_payload(methods=methods))
+    app_factory = Mock()
+    status = probe_aftereffects(client=client, app_factory=app_factory)
+    assert not status.ready
+    assert "text.setSourceTextStyle" in status.reason
+    app_factory.assert_not_called()
+
+
 def test_probe_verifies_a_real_host_call():
     from adobe.core.runtime_identity import RuntimeIdentityAttestation
     from test_adobepy_compat import identity_wire
@@ -58,7 +71,7 @@ def test_probe_verifies_a_real_host_call():
     assert status.target == "default"
     assert status.identity["host"] == "after-effects"
     assert status.identity["bridge_kind"] == "cep"
-    assert status.identity["broker"]["version"] == "0.18.0"
+    assert status.identity["broker"]["version"] == "0.19.0"
 
 
 def test_probe_reports_host_call_failure_without_claiming_readiness():

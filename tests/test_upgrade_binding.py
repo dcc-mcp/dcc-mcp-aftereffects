@@ -51,6 +51,7 @@ def test_upgrade_pid_preview_observes_process_before_staging(tmp_path):
         "wrong-profile",
         "switched",
         "old-payload",
+        "018-payload",
         "wrong-pid",
         "broker-restart",
     ],
@@ -87,7 +88,10 @@ def test_upgrade_requires_fresh_bound_page(tmp_path, monkeypatch, case):
                 "capabilities": {
                     "host": "after-effects",
                     "bridgeKind": "cep",
-                    "methods": {"layer": [] if case == "old-payload" else ["getKeyframes"]},
+                    "methods": {
+                        "layer": [] if case == "old-payload" else ["getKeyframes"],
+                        "text": [] if case == "018-payload" else ["setSourceTextStyle"],
+                    },
                 },
             }
         ]
@@ -148,3 +152,6 @@ def test_upgrade_requires_fresh_bound_page(tmp_path, monkeypatch, case):
         if case in ("old", "at-deadline", "past-deadline"):
             assert len(connection_ids) >= 2 and not probes
             assert "Timed out" in report["verify"]["failure_reason"]
+        if case == "018-payload":
+            assert not probes
+            assert "text.setSourceTextStyle" in report["verify"]["failure_reason"]
