@@ -737,9 +737,12 @@ def _probe_reloaded_page(
         if time.monotonic() >= deadline:
             break
         if current and (previous is None or current.connection_id != previous.connection_id):
-            # The 0.14.2 page advertises the same bridgeVersion but lacks this 0.18 method.
+            # Older pages advertise the same bridgeVersion. Require the 0.19 capability
+            # as well as the existing keyframe capability before verifying the reload.
             if not current.supports_method("layer", "getKeyframes"):
                 return AfterEffectsStatus(False, "The reloaded CEP lacks layer.getKeyframes")
+            if not current.supports_method("text", "setSourceTextStyle"):
+                return AfterEffectsStatus(False, "The reloaded CEP lacks text.setSourceTextStyle")
             status = dependencies.readiness_probe(resolved)
             if not status.ready:
                 return status

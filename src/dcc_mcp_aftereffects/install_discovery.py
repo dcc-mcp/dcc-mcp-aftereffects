@@ -34,7 +34,7 @@ from .install_models import InstallRequest, ResolvedInstall
 MIN_HOST_VERSION = Version("24.0")
 MIN_PYTHON_VERSION = Version("3.9")
 MIN_CORE_VERSION = Version("0.22.2")
-MIN_ADOBEPY_VERSION = Version("0.18.0")
+MIN_ADOBEPY_VERSION = Version("0.19.0")
 _MAX_VERSION_LENGTH = 39
 _FINAL_VERSION = re.compile(
     r"(0|[1-9][0-9]{0,8})(?:\.(0|[1-9][0-9]{0,8}))?"
@@ -78,6 +78,17 @@ _PUBLISHED_ADOBEPY_RELEASES: dict[tuple[str, str], dict[str, str]] = {
         "asset": "adobepy-0.18.0-windows-x64.zip",
         # manifest_digest(file_manifest(bridges/cep/after-effects)) excluding adobepy.config.js
         "cep_manifest_sha256": "9c7a63e1c6beb6afca32d189fd91706f9ff7d3dd6eed5187cf7a6e152754d562",
+    },
+    ("0.19.0", "windows-x64"): {
+        "cli_sha256": "30b84ee00405fa15574e7679b45108e63796320f233e37f62a18396da8c57457",
+        "cli_bytes": "4951040",
+        "manifest_sha256": "26dd67c7e7a5ea93cdf92496560ed48cc2ab39d114c4806b76ac6be30f566713",
+        "manifest_bytes": "815",
+        "archive_sha256": "3a91bf3cbc051c2142c04a6ababbd2e821ca19cacf09c151b9ec001e3ec6892d",
+        "release_tag": "adobepy-v0.19.0",
+        "asset": "adobepy-0.19.0-windows-x64.zip",
+        # manifest_digest(file_manifest(bridges/cep/after-effects)) excluding adobepy.config.js
+        "cep_manifest_sha256": "8a7ab4fd28d644b13b2944e7352ef0874734a958af66e8a43329ff918a355de0",
     },
 }
 

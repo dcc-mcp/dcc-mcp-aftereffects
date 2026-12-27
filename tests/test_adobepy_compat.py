@@ -1,4 +1,4 @@
-"""Mandatory integration with the published adobepy 0.18 SDK (no live host)."""
+"""Mandatory integration with the published adobepy 0.19 SDK (no live host)."""
 
 import copy
 import ctypes
@@ -23,7 +23,7 @@ def identity_wire():
             "pid": 42,
             "processStartIdentity": "windows-filetime:133700000000000000",
             "executablePath": "C:/adobepy/bin/adobepy.exe",
-            "runtimeVersion": "0.18.0",
+            "runtimeVersion": "0.19.0",
             "instanceId": "11111111-1111-4111-8111-111111111111",
         },
         "host": {
@@ -70,13 +70,13 @@ class PublishedSdkClient(BrokerClient):
 
 
 def test_published_sdk_typed_attestation_reaches_adapter():
-    assert importlib.metadata.version("adobepy") == "0.18.0"
+    assert importlib.metadata.version("adobepy") == "0.19.0"
     client = PublishedSdkClient()
     status = probe_aftereffects(client=client)
     assert status.ready is True
     assert status.version == "24.6.2"
     assert status.identity == _normalize_runtime_identity(identity_wire())
-    assert status.identity["broker"]["version"] == "0.18.0"
+    assert status.identity["broker"]["version"] == "0.19.0"
     assert status.identity["bridge_version"] == "0.1.0"
     assert [path for path, _ in client.requests] == ["/v1/rpc", "/v1/runtime-identity"]
 
@@ -120,7 +120,7 @@ def test_typed_facade_attestation_reaches_readiness_without_live_host():
     status = probe_aftereffects(client=client, app_factory=AfterEffects)
     assert status.ready is True
     assert status.version == "24.6.2"
-    assert status.identity["broker"]["version"] == "0.18.0"
+    assert status.identity["broker"]["version"] == "0.19.0"
     assert [path for path, _ in client.requests] == ["/v1/rpc", "/v1/runtime-identity"]
 
 
@@ -331,3 +331,53 @@ def test_typed_identity_preserves_exact_lifecycle_process_and_version_checks(tmp
     )
     assert failed[0] is False
     assert failed[3] == "identity_mismatch"
+
+
+@pytest.mark.parametrize("has_style_method", [False, True])
+def test_reload_requires_019_capability_on_new_cep_connection(
+    monkeypatch, tmp_path, has_style_method
+):
+    """0.18 has getKeyframes but cannot claim a reloaded 0.19 CEP."""
+    resolved = resolved_install(tmp_path)
+    dependencies = healthy_dependencies(BridgeRunner())
+    expected_identity = {
+        "connection_id": 8,
+        "broker": {"instance_id": "broker"},
+        "host_pid": 43,
+        "process_start_identity": "host-start",
+        "profile_id": "profile-1",
+    }
+    checked = []
+
+    def ready(_resolved):
+        checked.append(True)
+        from dcc_mcp_aftereffects.runtime import AfterEffectsStatus
+
+        return AfterEffectsStatus(True, identity=expected_identity)
+
+    dependencies.readiness_probe = ready
+    text_methods = ["getSourceText", "setSourceText"]
+    if has_style_method:
+        text_methods.append("setSourceTextStyle")
+    previous, current = capability_payload(), capability_payload()
+    for payload, connection_id in ((previous, 7), (current, 8)):
+        payload[0]["connectionId"] = connection_id
+        payload[0]["capabilities"]["methods"] = {
+            "layer": ["getKeyframes"],
+            "text": text_methods,
+        }
+    replies = iter((previous, current))
+    client = SimpleNamespace(
+        broker_identity=lambda: SimpleNamespace(instance_id="broker"),
+        capabilities=lambda: next(replies),
+    )
+    monkeypatch.setattr(install_verification, "BrokerClient", lambda **_kwargs: client)
+    status = install_verification._probe_reloaded_page(
+        resolved,
+        dependencies,
+        {"pid": 43, "processStartIdentity": "host-start", "profileId": "profile-1"},
+    )
+    assert status.ready is has_style_method
+    assert checked == ([True] if has_style_method else [])
+    if not has_style_method:
+        assert "text.setSourceTextStyle" in status.reason
