@@ -158,6 +158,7 @@ def _normalize_runtime_identity(value: object) -> dict[str, Any] | None:
         "instance_id": bridge.instance_id,
         "plugin_root": bridge.installed_plugin_root,
         "plugin_module_origin": bridge.module_origin,
+        "connection_id": bridge.connection_id,
         "connected_at_epoch_ms": bridge.connected_at_epoch_ms,
         "broker": {
             "pid": broker.pid,

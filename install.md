@@ -147,7 +147,7 @@ dcc-mcp-aftereffects verify --dcc-path "<absolute After Effects path>" --python 
 ```
 
 All lifecycle verbs accept the uniform flags `--json`, `--yes`, `--dry-run`,
-`--dcc-path`, and `--python`. `attach` also accepts `--pid <pid>` to select one
+`--dcc-path`, and `--python`. `attach` and `upgrade` also accept `--pid <pid>` to select one
 running After Effects process explicitly when multiple matching instances exist. Stable exits are:
 
 | Exit | Meaning |
@@ -292,6 +292,15 @@ dcc-mcp-aftereffects upgrade --dcc-path "<absolute After Effects path>" --python
 dcc-mcp-aftereffects upgrade --dcc-path "<absolute After Effects path>" --python "<adapter python>" --json --yes
 dcc-mcp-aftereffects verify --dcc-path "<absolute After Effects path>" --python "<adapter python>" --json
 ```
+
+For a live upgrade, close the old panel, keep the selected After Effects
+process running and start the matching 0.18.0 broker. Add `--pid <pid>` to both
+upgrade commands. Preview checks that process. Apply binds the staged config to
+its observed identity and the final CEP profile. When prompted on stderr, open
+AdobePy Bridge in that process. The transaction waits up to 15 minutes for a new
+connection on the same broker before verifying the selected host. A stale page,
+a mismatched identity or a timeout cannot finalize the upgrade. Without `--pid`
+the existing immediate verification behavior is unchanged.
 
 Upgrade requires the existing adapter receipt. It stages before swapping and
 retains the previous extension and receipt until live verification succeeds.

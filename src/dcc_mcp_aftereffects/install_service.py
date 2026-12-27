@@ -14,6 +14,7 @@ from .__version__ import __version__
 from .host_identity import (
     HostIdentityError,
     atomic_write_bytes,
+    bind_staged_config,
     build_host_identity_payload,
     derive_profile_id,
     inject_host_identity_js,
@@ -278,6 +279,23 @@ def _require_exact_install_attestations(
     )
 
 
+def _observe_binding(
+    request: InstallRequest, resolved: ResolvedInstall, dependencies: LifecycleDependencies
+) -> dict[str, Any]:
+    host_pid, start_identity, normalized_executable = resolve_target_host_process(
+        resolved.host_path,
+        pid=request.pid,
+        process_probe=dependencies.process_probe,
+        process_lister=dependencies.process_lister,
+    )
+    return build_host_identity_payload(
+        pid=host_pid,
+        process_start_identity=start_identity,
+        executable_path=normalized_executable,
+        profile_id=derive_profile_id(resolved.extension_path),
+    )
+
+
 def _install_or_upgrade(
     request: InstallRequest,
     resolved: ResolvedInstall,
@@ -337,6 +355,20 @@ def _install_or_upgrade(
         )
     if state == "installed" and request.command == "install":
         return verify_install(request, resolved, dependencies)
+    binding = None
+    if request.command == "upgrade" and request.pid is not None:
+        try:
+            binding = _observe_binding(request, resolved, dependencies)
+        except HostIdentityError as exc:
+            steps[0]["status"] = "failed"
+            return _identity_attestation_failure(
+                resolved,
+                state=state,
+                steps=steps,
+                mode=mode,
+                failure_stage=exc.stage,
+                reason=str(exc),
+            )
     if request.dry_run or not request.yes:
         return build_report(
             resolved, status="planned", state=state, steps=steps, mode=mode
@@ -466,6 +498,8 @@ def _install_or_upgrade(
         )
     try:
         try:
+            if binding:
+                stage_identity = staged.lstat()
             run_adobepy_install_bridge(
                 cli=resolved.adobepy_cli,
                 expected_identity=resolved.bridge_identity,
@@ -501,6 +535,15 @@ def _install_or_upgrade(
                 ),
                 EXIT_PREFLIGHT,
             )
+        if binding:
+            # Only the generated config is dynamic. Bind the final profile before
+            # hashing the complete staged tree and taking its commit leases.
+            try:
+                if not os.path.samestat(stage_identity, staged.lstat()):
+                    raise HostIdentityError("config", "Staging directory changed")
+                bind_staged_config(staged / "adobepy.config.js", binding)
+            except (HostIdentityError, OSError, UnicodeError) as exc:
+                raise InstallIoError("Could not bind the staged CEP config safely") from exc
         receipt_payload = {
             "schema_version": SCHEMA_VERSION,
             "dcc_type": "aftereffects",
@@ -615,6 +658,7 @@ def _install_or_upgrade(
             resolved,
             dependencies,
             receipt_override=transaction.committed_receipt(),
+            upgrade_binding=binding,
         )
     except BaseException as exc:
         _rollback_callback_failure(exc, transaction)
@@ -792,18 +836,7 @@ def _attach(
             EXIT_PREFLIGHT,
         )
     try:
-        host_pid, start_identity, normalized_executable = resolve_target_host_process(
-            resolved.host_path,
-            pid=request.pid,
-            process_probe=dependencies.process_probe,
-            process_lister=dependencies.process_lister,
-        )
-        payload = build_host_identity_payload(
-            pid=host_pid,
-            process_start_identity=start_identity,
-            executable_path=normalized_executable,
-            profile_id=derive_profile_id(resolved.extension_path),
-        )
+        payload = _observe_binding(request, resolved, dependencies)
     except HostIdentityError as exc:
         reason = str(exc)
         steps[1] = {"id": "observe-host", "status": "failed", "message": reason}

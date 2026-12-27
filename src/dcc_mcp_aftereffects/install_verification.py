@@ -8,10 +8,14 @@ import re
 import stat
 import subprocess
 import sys
+import time
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping
+
+from adobe.core import BrokerClient
+from adobe.core.capabilities import normalize_capability_sessions
 
 from .host_identity import list_host_process_pids
 from .install_contract import EXIT_OK, EXIT_VERIFY, SCHEMA_VERSION
@@ -694,12 +698,72 @@ def _validate_runtime_identity(
         )
 
 
+def _probe_reloaded_page(
+    resolved: ResolvedInstall,
+    dependencies: LifecycleDependencies,
+    binding: Mapping[str, Any],
+) -> AfterEffectsStatus:
+    """Only a generation first observed after the swap may verify a bound upgrade."""
+    client = BrokerClient(
+        broker_url=resolved.broker_url, token=resolved.token, target=resolved.target, timeout=5.0
+    )
+    broker_id = client.broker_identity().instance_id
+
+    def session():
+        matches = [
+            item
+            for item in normalize_capability_sessions(client.capabilities())
+            if item.host == "after-effects"
+            and item.target == resolved.target
+            and item.bridge_kind == "cep"
+        ]
+        if not matches:
+            return None
+        (current,) = matches
+        if type(current.connection_id) is not int or current.connection_id <= 0:
+            raise ValueError("Invalid CEP connection ID")
+        return current
+
+    # Connection IDs, unlike timestamps, distinguish same-millisecond reloads.
+    previous = session()
+    print(
+        "Open or reload AdobePy Bridge in the selected After Effects process now.",
+        file=sys.stderr,
+        flush=True,
+    )
+    deadline = time.monotonic() + 15 * 60
+    while time.monotonic() < deadline:
+        current = session()
+        if current and (previous is None or current.connection_id != previous.connection_id):
+            # The 0.14.2 page advertises the same bridgeVersion but lacks this 0.18 method.
+            if not current.supports_method("layer", "getKeyframes"):
+                return AfterEffectsStatus(False, "The reloaded CEP lacks layer.getKeyframes")
+            status = dependencies.readiness_probe(resolved)
+            if not status.ready:
+                return status
+            identity = status.identity or {}
+            if (
+                identity.get("connection_id") != current.connection_id
+                or identity.get("broker", {}).get("instance_id") != broker_id
+                or identity.get("host_pid") != binding["pid"]
+                or identity.get("process_start_identity") != binding["processStartIdentity"]
+                or identity.get("profile_id") != binding["profileId"]
+            ):
+                return AfterEffectsStatus(
+                    False, "The reloaded CEP session differs from the upgrade binding"
+                )
+            return status
+        time.sleep(1)
+    return AfterEffectsStatus(False, "Timed out waiting for a new CEP connection")
+
+
 def verify_install(
     request: InstallRequest,
     resolved: ResolvedInstall,
     dependencies: LifecycleDependencies,
     *,
     receipt_override: Mapping[str, Any] | None = None,
+    upgrade_binding: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, Any], int]:
     host_identity = recapture_resolved_host(resolved, dependencies)
     state, _receipt = installation_state(
@@ -777,7 +841,11 @@ def verify_install(
             EXIT_VERIFY,
         )
     try:
-        status = dependencies.readiness_probe(resolved)
+        status = (
+            _probe_reloaded_page(resolved, dependencies, upgrade_binding)
+            if upgrade_binding is not None
+            else dependencies.readiness_probe(resolved)
+        )
         identity_ok, failure_stage, failure_reason, error_type = _validate_runtime_identity(
             status, resolved, dependencies.process_probe
         )

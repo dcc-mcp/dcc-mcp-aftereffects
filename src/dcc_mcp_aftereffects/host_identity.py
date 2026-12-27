@@ -382,6 +382,23 @@ def read_owned_config(config_path: Path) -> tuple[bytes, tuple[int, int, int, in
     return contents, _physical_identity(after)
 
 
+def bind_staged_config(path: Path, payload: Mapping[str, Any]) -> None:
+    """Edit only the unpublished file. The staging lease blocks Windows renames."""
+    original, physical = read_owned_config(path)
+    updated = inject_host_identity_js(original.decode("utf-8"), payload).encode("utf-8")
+    with path.open("r+b") as stream:
+        if (
+            _physical_identity(os.fstat(stream.fileno())) != physical
+            or stream.read(len(original) + 1) != original
+        ):
+            raise HostIdentityError("config", "Staged config changed before binding")
+        stream.seek(0)
+        stream.write(updated)
+        stream.truncate()
+    if read_owned_config(path)[0] != updated:
+        raise HostIdentityError("config", "Staged config changed during binding")
+
+
 def atomic_write_bytes(path: Path, data: bytes) -> None:
     """Replace ``path`` atomically via a unique sibling file opened with ``O_EXCL``."""
     temporary = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
@@ -414,6 +431,7 @@ __all__ = [
     "HOST_IDENTITY_START",
     "HostIdentityError",
     "atomic_write_bytes",
+    "bind_staged_config",
     "build_host_identity_payload",
     "derive_profile_id",
     "inject_host_identity_js",
