@@ -734,6 +734,8 @@ def _probe_reloaded_page(
     deadline = time.monotonic() + 15 * 60
     while time.monotonic() < deadline:
         current = session()
+        if time.monotonic() >= deadline:
+            break
         if current and (previous is None or current.connection_id != previous.connection_id):
             # The 0.14.2 page advertises the same bridgeVersion but lacks this 0.18 method.
             if not current.supports_method("layer", "getKeyframes"):

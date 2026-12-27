@@ -44,6 +44,9 @@ def test_upgrade_pid_preview_observes_process_before_staging(tmp_path):
     [
         "reload",
         "first-open",
+        "just-in-time",
+        "at-deadline",
+        "past-deadline",
         "old",
         "wrong-profile",
         "switched",
@@ -60,11 +63,20 @@ def test_upgrade_requires_fresh_bound_page(tmp_path, monkeypatch, case):
     profile = derive_profile_id(target.extension_path)
     connection_ids = []
     probes = []
+    arrivals = {"just-in-time": 899.9, "at-deadline": 900.0, "past-deadline": 900.206}
+    clock = SimpleNamespace(now=0.0)
+
+    def sleep(_seconds):
+        clock.now += 899.8 if case in arrivals else 300.0
 
     def capabilities():
         # Both generations can share a millisecond. An old page can remain connected.
         generation = 7 if len(connection_ids) < 2 or case == "old" else 8
         connection_ids.append(generation)
+        if generation == 8 and case in arrivals:
+            # The final request began within the window but may return too late.
+            assert clock.now == 899.8
+            clock.now = arrivals[case]
         if case == "first-open" and generation == 7:
             return []
         return [
@@ -89,11 +101,10 @@ def test_upgrade_requires_fresh_bound_page(tmp_path, monkeypatch, case):
         ),
     )
     monkeypatch.setattr(verification, "BrokerClient", lambda **kw: client, raising=False)
-    clock = iter(range(0, 6000, 300))
     monkeypatch.setattr(
         verification,
         "time",
-        SimpleNamespace(monotonic=lambda: next(clock), sleep=lambda _: None),
+        SimpleNamespace(monotonic=lambda: clock.now, sleep=sleep),
         raising=False,
     )
 
@@ -114,7 +125,9 @@ def test_upgrade_requires_fresh_bound_page(tmp_path, monkeypatch, case):
         InstallRequest("upgrade", yes=True, pid=41001), resolved=target, dependencies=deps
     )
     assert target.token not in json.dumps(report)
-    if case in ("reload", "first-open"):
+    if case in arrivals:
+        assert clock.now == arrivals[case]
+    if case in ("reload", "first-open", "just-in-time"):
         assert code == EXIT_OK
         assert probes == [[7, 7, 8]]
         js = (target.extension_path / "adobepy.config.js").read_text(encoding="utf-8")
@@ -132,6 +145,6 @@ def test_upgrade_requires_fresh_bound_page(tmp_path, monkeypatch, case):
         assert report["previous_install_restored"] is True
         assert target.receipt_path.read_bytes() == original
         assert file_manifest(target.extension_path) == manifest
-        if case == "old":
+        if case in ("old", "at-deadline", "past-deadline"):
             assert len(connection_ids) >= 2 and not probes
             assert "Timed out" in report["verify"]["failure_reason"]
