@@ -92,3 +92,69 @@ tools:
     affinity: any
     timeout_hint_secs: 60
     source_file: scripts/update_layer.py
+  - name: get_transform_keyframes
+    description: Read all keys, interpolation and temporal ease for one transform property.
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [composition_id, layer_id, property_name]
+      properties:
+        composition_id: &comp_id {type: integer, minimum: 1, description: Exact composition item ID.}
+        layer_id: &layer_id {type: integer, minimum: 1, description: Exact layer ID (not an index).}
+        property_name: &transform {type: string, enum: [anchor_point, position, scale, rotation, opacity]}
+    read_only: true
+    destructive: false
+    idempotent: true
+    execution: sync
+    affinity: any
+    timeout_hint_secs: 30
+    source_file: scripts/get_transform_keyframes.py
+  - name: set_transform_keyframes
+    description: >-
+      Write values or adjust curves at specified times and read back all keys.
+      Omit value to edit an existing key. Other keys are not removed.
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [composition_id, layer_id, property_name, keyframes]
+      properties:
+        composition_id: *comp_id
+        layer_id: *layer_id
+        property_name: *transform
+        keyframes:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            required: [time]
+            minProperties: 2
+            properties:
+              time: {type: number, description: Composition time in seconds.}
+              value:
+                description: Number for rotation or opacity, vector for other properties.
+                oneOf:
+                  - {type: number}
+                  - {type: array, minItems: 2, maxItems: 3, items: {type: number}}
+              interpolation: &interpolation {type: string, enum: [LINEAR, BEZIER, HOLD]}
+              inInterpolation: *interpolation
+              outInterpolation: *interpolation
+              inEase: &ease
+                description: One object for all components or an array per dimension. Spatial position uses one entry.
+                oneOf:
+                  - &component
+                    type: object
+                    required: [influence]
+                    additionalProperties: false
+                    properties:
+                      speed: {type: number, default: 0}
+                      influence: {type: number, minimum: 0.1, maximum: 100}
+                  - {type: array, minItems: 1, maxItems: 3, items: *component}
+              outEase: *ease
+    read_only: false
+    destructive: true
+    idempotent: false
+    execution: sync
+    affinity: any
+    timeout_hint_secs: 60
+    source_file: scripts/set_transform_keyframes.py

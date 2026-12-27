@@ -191,6 +191,9 @@ only: readiness stays fail-closed until the bound CEP panel loads and passes
   items, create compositions, and run the motion-intro workflow.
 - `aftereffects-layers`: inspect compositions, layers, effects, masks, and text;
   create text/solid/footage layers; edit text, transforms, keyframes, and order.
+  Use `get_transform_keyframes` and `set_transform_keyframes` with exact
+  composition and layer IDs for per-side interpolation, temporal ease and
+  keyframe readback.
 - `aftereffects-render`: inspect and control the render queue, queue
   compositions, configure render settings and output modules, and save one
   verified preview frame as PNG without using the queue. Frame export keeps the
