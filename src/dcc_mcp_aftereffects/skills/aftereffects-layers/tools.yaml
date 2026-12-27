@@ -126,7 +126,9 @@ tools:
             Layer id, index, or exact name. Omit to resolve the composition's
             single selected layer.
         text: {type: string}
-        text_properties: {type: object}
+        text_properties:
+          type: object
+          description: Non-empty text styling properties require explicit text.
         position: {type: array, items: {type: number}}
         scale: {type: array, items: {type: number}}
         rotation: {type: number}

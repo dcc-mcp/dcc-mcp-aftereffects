@@ -226,6 +226,51 @@ def test_layer_tools_cover_details_creation_transform_keyframes_and_order():
     updated.move_to_end.assert_called_once_with()
 
 
+@pytest.mark.parametrize(
+    "extra", [{}, {"rotation": 30, "move": "end", "property_name": "opacity", "keyframes": []}]
+)
+def test_update_layer_rejects_style_without_text_before_any_host_access(extra):
+    text_layer = layer(id=13, set_source_text=mock.Mock())
+    for name in ("set_transform", "set_keyframes", "move_to_end"):
+        setattr(text_layer, name, mock.Mock(return_value=text_layer))
+    composition = item(layers=[text_layer], get_layer_by_id=mock.Mock(return_value=text_layer))
+    app_factory = mock.Mock(
+        return_value=SimpleNamespace(project=SimpleNamespace(compositions=[composition]))
+    )
+    with pytest.raises(ValueError, match="text_properties requires text"):
+        update_layer(1, 13, text_properties={"fontSize": 42}, app_factory=app_factory, **extra)
+    app_factory.assert_not_called()
+
+
+@pytest.mark.parametrize("text", ["OAT style-only", ""])
+def test_update_layer_accepts_explicit_text_and_style_including_empty_text(text):
+    text_layer = layer(id=13, set_source_text=mock.Mock())
+    composition = item(layers=[text_layer], get_layer_by_id=mock.Mock(return_value=text_layer))
+    app_factory = mock.Mock(
+        return_value=SimpleNamespace(project=SimpleNamespace(compositions=[composition]))
+    )
+    result = update_layer(
+        1, 13, text=text, text_properties={"fontSize": 48}, app_factory=app_factory
+    )
+    assert result["updated"] is True
+    text_layer.set_source_text.assert_called_once_with(text, fontSize=48)
+
+
+def test_update_layer_empty_style_dict_does_not_prevent_transform():
+    text_layer = layer(id=13, set_source_text=mock.Mock())
+    text_layer.set_transform = mock.Mock(return_value=text_layer)
+    composition = item(layers=[text_layer], get_layer_by_id=mock.Mock(return_value=text_layer))
+    app_factory = mock.Mock(
+        return_value=SimpleNamespace(project=SimpleNamespace(compositions=[composition]))
+    )
+    result = update_layer(1, 13, text_properties={}, rotation=30, app_factory=app_factory)
+    assert result["updated"] is True
+    text_layer.set_source_text.assert_not_called()
+    text_layer.set_transform.assert_called_once_with(
+        position=None, scale=None, rotation=30, opacity=None, anchor_point=None
+    )
+
+
 def test_render_queue_tools_cover_queue_control_items_and_output_modules(tmp_path):
     module = output_module()
     module.set_output_path = mock.Mock(return_value=module)
