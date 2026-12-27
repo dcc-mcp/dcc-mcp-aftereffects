@@ -61,6 +61,57 @@ tools:
     affinity: any
     timeout_hint_secs: 30
     source_file: scripts/create_layer.py
+  - name: create_structure_layer
+    description: Create a null, camera, light or empty shape using a stable composition ID.
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [composition_id, layer_type]
+      properties:
+        composition_id: {type: integer, minimum: 1}
+        layer_type: {type: string, enum: ["null", camera, light, shape]}
+        name: {type: string, minLength: 1}
+        duration:
+          type: number
+          exclusiveMinimum: 0
+          description: Duration in seconds for null layers only.
+        center_point:
+          type: array
+          minItems: 2
+          maxItems: 2
+          items: {type: number}
+          description: Camera or light [x, y] in pixels. Defaults to the composition center.
+    read_only: false
+    destructive: false
+    idempotent: false
+    execution: sync
+    affinity: any
+    timeout_hint_secs: 60
+    source_file: scripts/create_structure_layer.py
+  - name: update_layer_structure
+    description: Change a layer's 3D switch or parent by stable ID and read back the result.
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [composition_id, layer_id]
+      anyOf:
+        - required: [three_d_layer]
+        - required: [parent_id]
+      properties:
+        composition_id: {type: integer, minimum: 1}
+        layer_id: {type: integer, minimum: 1}
+        three_d_layer: {type: boolean, description: Cameras and lights are always 3D.}
+        parent_id:
+          type: [integer, "null"]
+          minimum: 1
+          description: Layer ID in this composition. Omit to preserve the parent or pass null to detach.
+    read_only: false
+    destructive: true
+    idempotent: false
+    execution: sync
+    affinity: any
+    timeout_hint_secs: 60
+    source_file: scripts/update_layer_structure.py
   - name: update_layer
     description: Update text, transform, keyframes, or stacking order for one layer.
     input_schema:

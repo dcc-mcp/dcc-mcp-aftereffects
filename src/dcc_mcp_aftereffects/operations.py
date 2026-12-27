@@ -35,6 +35,8 @@ TOOL_NAMESPACE_COVERAGE = {
         "update_layer",
         "get_transform_keyframes",
         "set_transform_keyframes",
+        "create_structure_layer",
+        "update_layer_structure",
     ),
     "mask": ("inspect_layer",),
     "effect": ("inspect_layer",),
@@ -105,6 +107,10 @@ def _layer_data(layer: Any) -> dict[str, Any]:
         "locked": layer.locked,
         "shy": layer.shy,
         "is_text": layer.is_text,
+        "three_d_layer": layer.three_d_layer,
+        "null_layer": layer.null_layer,
+        "parent_id": layer.parent_id,
+        "parent_name": layer.parent_name,
         "start_time": layer.start_time,
         "in_point": layer.in_point,
         "out_point": layer.out_point,
@@ -388,6 +394,132 @@ def create_layer(
     else:
         raise ValueError(f"Unsupported layer type: {layer_type}")
     return {"layer": _layer_data(value), "resolved_via": resolved_via, "created": True}
+
+
+def create_structure_layer(
+    composition_id: int,
+    layer_type: str,
+    *,
+    name: str | None = None,
+    duration: float | None = None,
+    center_point: list[float] | None = None,
+    app_factory=AfterEffects,
+) -> dict[str, Any]:
+    """Create a null, camera, light or empty shape by composition ID."""
+    methods = {
+        "null": "createNull",
+        "camera": "createCamera",
+        "light": "createLight",
+        "shape": "createShape",
+    }
+    if not isinstance(layer_type, str) or layer_type not in methods:
+        raise ValueError(f"Unsupported structure layer type: {layer_type}")
+    if name is not None and (not isinstance(name, str) or not name):
+        raise ValueError("name must be a non-empty string")
+    if duration is not None and (
+        layer_type != "null"
+        or type(duration) not in (int, float)
+        or not math.isfinite(duration)
+        or duration <= 0
+    ):
+        raise ValueError("duration must be positive and finite and only applies to null layers")
+    if center_point is not None and (
+        layer_type not in ("camera", "light")
+        or not isinstance(center_point, list)
+        or len(center_point) != 2
+        or any(type(v) not in (int, float) or not math.isfinite(v) for v in center_point)
+    ):
+        raise ValueError("center_point must be a finite [x, y] pair for a camera or light")
+
+    app = app_factory()
+    app.require_method("layer", methods[layer_type])
+    comp = _composition_by_id(app, composition_id)
+    # Naming may fail after insertion, and broker timeouts do not cancel the host call.
+    before = set()
+    for layer in comp.layers:
+        if (
+            type(layer.id) is not int
+            or layer.id < 1
+            or type(layer.comp_id) is not int
+            or layer.comp_id != comp.id
+        ):
+            raise HostScriptError("Cannot establish stable layer IDs before creation")
+        before.add(layer.id)
+    try:
+        if layer_type == "null":
+            value = comp.add_null_layer(name=name, duration=duration)
+        elif layer_type == "camera":
+            value = comp.add_camera_layer(name=name, center_point=center_point)
+        elif layer_type == "light":
+            value = comp.add_light_layer(name=name, center_point=center_point)
+        else:
+            value = comp.add_shape_layer(name=name)
+        if (
+            type(value.id) is not int
+            or value.id < 1
+            or value.id in before
+            or type(value.comp_id) is not int
+            or value.comp_id != comp.id
+        ):
+            raise HostScriptError("Unexpected layer identity in creation result")
+        layer = _layer_by_id(comp, value.id)
+        if layer_type == "null":
+            matches = layer.null_layer is True
+        else:
+            matches = layer.layer_type == ("shapelayer" if layer_type == "shape" else layer_type)
+        if not matches or (name is not None and layer.name != name):
+            raise HostScriptError("Created layer type or name did not match")
+    except (AdobePythonError, OSError) as exc:
+        raise HostScriptError(
+            f"{exc}. A new layer may remain. Inspect layer IDs before retrying.",
+            data={"composition_id": comp.id, "previous_layer_ids": sorted(before)},
+        ) from exc
+    return {"layer": _layer_data(layer), "created": True}
+
+
+_UNSET = object()
+
+
+def update_layer_structure(
+    composition_id: int,
+    layer_id: int,
+    *,
+    three_d_layer: Any = _UNSET,
+    parent_id: Any = _UNSET,
+    app_factory=AfterEffects,
+) -> dict[str, Any]:
+    """Omit parent_id to preserve the current parent, or pass null to detach."""
+    if three_d_layer is _UNSET and parent_id is _UNSET:
+        raise ValueError("Provide three_d_layer or parent_id")
+    if three_d_layer is not _UNSET and type(three_d_layer) is not bool:
+        raise ValueError("three_d_layer must be a boolean")
+    app = app_factory()
+    app.require_method("layer", "updateLayer")
+    comp = _composition_by_id(app, composition_id)
+    layer = _layer_by_id(comp, layer_id)
+    changes = {}
+    if three_d_layer is not _UNSET:
+        if layer.layer_type in ("camera", "light"):
+            raise ValueError("Camera and light layers are always 3D")
+        changes["three_d_layer"] = three_d_layer
+    if parent_id is not _UNSET:
+        if parent_id == layer_id:
+            raise ValueError("A layer cannot be its own parent")
+        changes["parent"] = None if parent_id is None else _layer_by_id(comp, parent_id)
+    # The bridge checks cycles and locks before applying either change.
+    try:
+        layer.update_layer(**changes)
+        current = _layer_by_id(comp, layer_id)
+    except (AdobePythonError, OSError) as exc:
+        raise HostScriptError(f"{exc}. Inspect the layer before retrying.") from exc
+    if (three_d_layer is not _UNSET and current.three_d_layer is not three_d_layer) or (
+        parent_id is not _UNSET
+        and (type(current.parent_id) is not type(parent_id) or current.parent_id != parent_id)
+    ):
+        raise HostScriptError(
+            "Layer structure readback mismatch. Inspect the layer before retrying."
+        )
+    return {"layer": _layer_data(current), "updated": True}
 
 
 def update_layer(
@@ -1077,6 +1209,7 @@ __all__ = [
     "control_render_queue",
     "create_composition",
     "create_layer",
+    "create_structure_layer",
     "evaluate_extend_script",
     "get_transform_keyframes",
     "import_file",
@@ -1092,4 +1225,5 @@ __all__ = [
     "save_project",
     "set_transform_keyframes",
     "update_layer",
+    "update_layer_structure",
 ]

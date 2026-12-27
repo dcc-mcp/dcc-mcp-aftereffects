@@ -39,3 +39,20 @@ Use a matching AdobePy CEP bridge with `layer.getKeyframes` and, for curves,
 `layer.setKeyframesWithOptions`. Writing values can retime roving keys. Write
 values first and use the returned times for curve edits. After a failed or
 timed-out write, inspect the keys before retrying.
+## Layer structure
+
+Use the positive IDs from `inspect_composition` for these two tools. They require
+stable IDs and never select a target by index, name or current selection.
+
+- `create_structure_layer` takes `composition_id` and a `layer_type` of `"null"`,
+  `"camera"`, `"light"` or `"shape"`. Shapes start empty. A null can take a
+  `duration` in seconds. Cameras and lights default to the composition center
+  unless given a `center_point` of `[x, y]` in pixels.
+- `update_layer_structure` takes `composition_id` and `layer_id`. Set
+  `three_d_layer` to switch dimensions, except for cameras and lights. Pass a
+  same-composition `parent_id` to parent the layer, omit it to keep the current
+  parent, or pass JSON `null` to detach. Locked layers stay locked.
+
+If creation times out or naming fails, a layer may already exist. Compare the
+current IDs with the pre-call IDs before retrying. After a failed update,
+inspect the layer for partially applied changes.

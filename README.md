@@ -190,7 +190,8 @@ only: readiness stays fail-closed until the bound CEP panel loads and passes
 - `aftereffects-project`: inspect/open/save projects, list and import project
   items, create compositions, and run the motion-intro workflow.
 - `aftereffects-layers`: inspect compositions, layers, effects, masks, and text;
-  create text/solid/footage layers; edit text, transforms, keyframes, and order.
+  create text, solid, footage, null, camera, light and empty shape layers.
+  Edit text, transforms, keyframes, stacking order, 3D switches and parenting.
   Use `get_transform_keyframes` and `set_transform_keyframes` with exact
   composition and layer IDs for per-side interpolation, temporal ease and
   keyframe readback.
