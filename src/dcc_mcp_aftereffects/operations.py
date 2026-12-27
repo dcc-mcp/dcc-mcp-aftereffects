@@ -25,7 +25,7 @@ from ._preview_png import (
 )
 
 TOOL_NAMESPACE_COVERAGE = {
-    "app": ("open_project",),
+    "app": ("open_project", "list_fonts"),
     "project": ("list_project_items", "import_file", "create_composition", "save_project"),
     "item": ("list_project_items",),
     "layer": (
@@ -522,6 +522,11 @@ def update_layer_structure(
     return {"layer": _layer_data(current), "updated": True}
 
 
+def list_fonts(*, app_factory=AfterEffects) -> dict[str, Any]:
+    """Return AE's native installed and missing/substituted font inventory."""
+    return app_factory().fonts
+
+
 def update_layer(
     composition: Any = None,
     layer: Any = None,
@@ -539,13 +544,29 @@ def update_layer(
     relative_to: Any = None,
     app_factory=AfterEffects,
 ) -> dict[str, Any]:
-    if text is None and text_properties:
-        raise ValueError("text_properties requires text; provide text to update its style")
     app = app_factory()
     comp, composition_resolved_via = _resolve_composition(app, composition)
     value, layer_resolved_via = _resolve_layer(comp, layer)
+    style_readback = None
     if text is not None:
         value.set_source_text(text, **(text_properties or {}))
+    elif text_properties:
+        # The published SDK validates the bridge capability and uses its
+        # stable-layer style-only write, preserving words at every key.
+        # Run it before any transform/stacking edit so refusal is zero-write.
+        if text_properties.keys() & {"text", "command_name", "timeout_ms"}:
+            raise ValueError("text_properties must contain style fields, not text or SDK controls")
+        source = value.set_source_text(None, **text_properties)
+        style_readback = {
+            "text": source.text,
+            "font": source.font,
+            "font_size": source.font_size,
+            "fill_color": source.fill_color,
+            "stroke_color": source.stroke_color,
+            "tracking": source.tracking,
+            "justification": source.justification,
+            "keyframes": source.keyframes,
+        }
     if any(item is not None for item in (position, scale, rotation, opacity, anchor_point)):
         value = value.set_transform(
             position=position,
@@ -576,6 +597,7 @@ def update_layer(
             "layer": layer_resolved_via,
         },
         "updated": True,
+        **({"source_text": style_readback} if style_readback is not None else {}),
     }
 
 
@@ -1219,6 +1241,7 @@ __all__ = [
     "inspect_layer",
     "inspect_project",
     "inspect_render_queue",
+    "list_fonts",
     "list_project_items",
     "official_dom",
     "open_project",

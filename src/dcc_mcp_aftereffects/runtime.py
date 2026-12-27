@@ -43,7 +43,6 @@ REQUIRED_METHODS: Mapping[str, tuple[str, ...]] = {
     ),
     "mask": ("getMasks",),
     "effect": ("getEffects", "getByName"),
-    # The 0.19 CEP advertises this capability even before typed style editing is exposed.
     "text": ("getSourceText", "setSourceText", "setSourceTextStyle"),
     "renderQueue": (
         "get",

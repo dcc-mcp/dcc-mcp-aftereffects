@@ -229,17 +229,22 @@ def test_layer_tools_cover_details_creation_transform_keyframes_and_order():
 @pytest.mark.parametrize(
     "extra", [{}, {"rotation": 30, "move": "end", "property_name": "opacity", "keyframes": []}]
 )
-def test_update_layer_rejects_style_without_text_before_any_host_access(extra):
-    text_layer = layer(id=13, set_source_text=mock.Mock())
+def test_update_layer_style_rejection_precedes_other_writes(extra):
+    text_layer = layer(
+        id=13, set_source_text=mock.Mock(side_effect=HostScriptError("Style refused"))
+    )
     for name in ("set_transform", "set_keyframes", "move_to_end"):
         setattr(text_layer, name, mock.Mock(return_value=text_layer))
     composition = item(layers=[text_layer], get_layer_by_id=mock.Mock(return_value=text_layer))
     app_factory = mock.Mock(
         return_value=SimpleNamespace(project=SimpleNamespace(compositions=[composition]))
     )
-    with pytest.raises(ValueError, match="text_properties requires text"):
+    with pytest.raises(HostScriptError, match="Style refused"):
         update_layer(1, 13, text_properties={"fontSize": 42}, app_factory=app_factory, **extra)
-    app_factory.assert_not_called()
+    text_layer.set_source_text.assert_called_once_with(None, fontSize=42)
+    text_layer.set_transform.assert_not_called()
+    text_layer.set_keyframes.assert_not_called()
+    text_layer.move_to_end.assert_not_called()
 
 
 @pytest.mark.parametrize("text", ["OAT style-only", ""])
