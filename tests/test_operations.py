@@ -113,6 +113,19 @@ def test_tools_cover_every_advertised_bridge_namespace():
     assert all(tools for tools in TOOL_NAMESPACE_COVERAGE.values())
 
 
+@pytest.mark.parametrize(
+    ("duration", "frame_rate", "field"),
+    [(0, 24, "duration"), (-1, 24, "duration"), (1, 0, "frame_rate"), (1, -1, "frame_rate")],
+)
+def test_create_composition_rejects_nonpositive_timing_before_host_access(
+    duration, frame_rate, field
+):
+    app_factory = mock.Mock()
+    with pytest.raises(ValueError, match=field):
+        create_composition("Intro", 160, 90, duration, frame_rate, app_factory=app_factory)
+    app_factory.assert_not_called()
+
+
 def test_project_listing_and_composition_creation_use_typed_facade():
     composition = item(
         num_layers=0,
@@ -134,9 +147,7 @@ def test_project_listing_and_composition_creation_use_typed_facade():
     app_factory = mock.Mock(return_value=SimpleNamespace(project=project))
 
     assert list_project_items(item_id=1, app_factory=app_factory)["count"] == 1
-    result = create_composition(
-        "Main", 1920, 1080, 5.0, 24.0, pixel_aspect=1.0, app_factory=app_factory
-    )
+    result = create_composition("Main", 1920, 1080, 5.0, 24.0, app_factory=app_factory)
 
     assert result["created"] is True
     project.create_composition.assert_called_once_with(

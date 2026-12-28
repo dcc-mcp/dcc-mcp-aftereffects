@@ -275,6 +275,10 @@ def create_composition(
     pixel_aspect: float = 1.0,
     app_factory=AfterEffects,
 ) -> dict[str, Any]:
+    for field, value in (("duration", duration), ("frame_rate", frame_rate)):
+        _finite_number(value, field)
+        if value <= 0:
+            raise ValueError(f"{field} must be positive")
     composition = _project(app_factory()).create_composition(
         name,
         width=width,
