@@ -82,10 +82,12 @@ def create_motion_intro(
         text_layers[0].set_source_text(title)
     else:
         text_layers.append(composition.add_text_layer(title, name="DCC-MCP Title"))
+        text_layers[0].set_transform(position=[composition.width / 2, composition.height * 0.4])
     if len(text_layers) > 1:
         text_layers[1].set_source_text(subtitle)
     else:
         text_layers.append(composition.add_text_layer(subtitle, name="DCC-MCP Subtitle"))
+        text_layers[1].set_transform(position=[composition.width / 2, composition.height * 0.6])
     text_layers[0].set_keyframes(
         "scale",
         [{"time": 0, "value": [0, 0]}, {"time": 0.8, "value": [100, 100]}],
