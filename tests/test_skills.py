@@ -89,14 +89,16 @@ def _motion_intro_stub(
         write_output=write_output,
         item_index=item_index,
     )
-    title = SimpleNamespace(set_keyframes=mock.Mock())
-    subtitle = SimpleNamespace()
+    title = SimpleNamespace(set_keyframes=mock.Mock(), set_transform=mock.Mock())
+    subtitle = SimpleNamespace(set_transform=mock.Mock())
     output_module = SimpleNamespace(set_output_path=mock.Mock())
     render_item = SimpleNamespace(
         index=item_index, output_module=mock.Mock(return_value=output_module)
     )
     composition = SimpleNamespace(
         name="Intro",
+        width=480,
+        height=270,
         layers=[],
         add_text_layer=mock.Mock(side_effect=[title, subtitle]),
         add_to_render_queue=mock.Mock(return_value=render_item),
@@ -109,6 +111,33 @@ def _motion_intro_stub(
     )
     app = SimpleNamespace(open_project=mock.Mock(return_value=project), render_queue=queue)
     return template, project_path, output_path, queue, app
+
+
+@pytest.mark.parametrize("existing", [0, 1, 2])
+def test_motion_intro_positions_only_new_text_layers(tmp_path, existing):
+    template, project_path, output_path, _, app = _motion_intro_stub(tmp_path)
+    comp = app.open_project.return_value.compositions[0]
+    title, subtitle = mock.Mock(), mock.Mock()
+    comp.layers = [title, subtitle][:existing]
+    comp.add_text_layer.side_effect = [title, subtitle][existing:]
+
+    module = load_script("create_motion_intro")
+    with mock.patch.object(module, "AfterEffects", return_value=app):
+        module.create_motion_intro(str(template), str(project_path), str(output_path))
+
+    assert comp.add_text_layer.call_count == 2 - existing
+    if existing == 0:
+        title.set_transform.assert_called_once_with(position=[240, 108])
+    else:
+        title.set_transform.assert_not_called()
+    if existing < 2:
+        subtitle.set_transform.assert_called_once_with(position=[240, 162])
+    else:
+        subtitle.set_transform.assert_not_called()
+    title.set_keyframes.assert_called_once_with(
+        "scale", [{"time": 0, "value": [0, 0]}, {"time": 0.8, "value": [100, 100]}]
+    )
+    subtitle.set_keyframes.assert_not_called()
 
 
 def test_motion_intro_uses_typed_template_workflow(tmp_path):
