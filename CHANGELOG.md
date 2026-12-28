@@ -2,6 +2,39 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.12.0](https://github.com/dcc-mcp/dcc-mcp-aftereffects/compare/v0.11.0...v0.12.0) (2026-12-28)
+
+
+### Features
+
+* **aftereffects:** expose native font discovery and style-only text updates ([1160dce](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/1160dce3b82602248c8a862c8ebfbca2d65d51f4))
+* **layers:** add layer creation, 3D and parenting by stable ID ([193e536](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/193e53603d6eb1c5c0668eed0c73bbe6268e98ea))
+* **layers:** add layer creation, 3D and parenting by stable ID ([19c09f8](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/19c09f8812295200019f7574b39330b67c8e6cc4)), closes [#63](https://github.com/dcc-mcp/dcc-mcp-aftereffects/issues/63)
+* **layers:** read and edit transform keyframes with interpolation and temporal ease ([#67](https://github.com/dcc-mcp/dcc-mcp-aftereffects/issues/67)) ([1b6887d](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/1b6887d5aec8e0943b6e79b2ef842bc81ccac423))
+
+
+### Bug Fixes
+
+* **aftereffects:** pair adapter with published AdobePy 0.19 ([#71](https://github.com/dcc-mcp/dcc-mcp-aftereffects/issues/71)) ([4fc0206](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/4fc0206db2ba3483790cf21592f897be7c7629e3))
+* **aftereffects:** reject style-only layer updates without text ([3850873](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/3850873294496e6fbfaa69abb3c91360648ed5d8))
+* **attach:** match signed AE build numbers and Windows broker paths ([2f029bc](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/2f029bca8b545134ea13ea3a68826992d623d850)), closes [#64](https://github.com/dcc-mcp/dcc-mcp-aftereffects/issues/64)
+* **attach:** verify signed AE build suffixes and Windows broker paths ([1221bbd](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/1221bbdae8f6f55f35165d7e541f302812bafa43))
+* **deps:** pair After Effects with AdobePy 0.18.0 ([51009c2](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/51009c20416877ca532728c6f3acd03c218fdafb))
+* **deps:** pair After Effects with AdobePy 0.18.0 and its audited CEP payload ([b1d4d69](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/b1d4d697a1783910c8b334182338eb8c61e00f38)), closes [#61](https://github.com/dcc-mcp/dcc-mcp-aftereffects/issues/61)
+* **project:** position generated motion intro text on separate lines ([416c9a6](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/416c9a69c3f26085e5af14d4bf2f22a293d3dc3d))
+* **project:** position generated motion intro text on separate lines ([cc90d85](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/cc90d85a4d3adaf12a311b19915684cd45c517b7))
+* **project:** reject nonpositive composition duration and frame rate before host access ([#75](https://github.com/dcc-mcp/dcc-mcp-aftereffects/issues/75)) ([fd9ccd6](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/fd9ccd60d0fcb128f268db189d4517244ca0b3f1))
+* **readiness:** recheck signed AE evidence for Windows build suffixes ([43bae55](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/43bae55e4f339be6ab937dbdce6c8b8530f72599))
+* **readiness:** require the pinned AdobePy version in runtime receipts ([37c32ea](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/37c32ea50da199add477b0c066ba89fa90038b55))
+* reject unsupported style-only text updates ([2acb81e](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/2acb81ecfcc206c095b9e0659a348480183f9b58))
+* **upgrade:** bind an explicit After Effects PID and verify a new CEP connection ([9c0b06b](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/9c0b06b727edb71affa093f9bcc3d194d8b59d89))
+* **upgrade:** reject CEP connections returned at or after the deadline ([f7c6b90](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/f7c6b90583f28f803f031c6d9214ad3c0b9e5803))
+
+
+### Documentation
+
+* refresh the generated DCC Buddy host matrix pointer ([#59](https://github.com/dcc-mcp/dcc-mcp-aftereffects/issues/59)) ([d03c0c7](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/d03c0c7176d3a83c432d25c7ba416874cccd352b))
+
 ## [0.11.0](https://github.com/dcc-mcp/dcc-mcp-aftereffects/compare/v0.10.0...v0.11.0) (2026-12-25)
 
 
