@@ -693,12 +693,17 @@ _LAYER_WRITE_ERRORS = (
 )
 
 
-def _raw_layer_locked(layer: Any) -> Any:
-    """Read raw locked before LayerProxy._optional_bool coerces strings or numbers."""
+def _raw_layer_bool(layer: Any, key: str, attr: str) -> Any:
+    """Read raw boolean before LayerProxy._optional_bool coerces strings or numbers."""
     payload = getattr(layer, "_payload", None)
     if isinstance(payload, Mapping):
-        return payload.get("locked")
-    return getattr(layer, "locked", None)
+        return payload.get(key)
+    return getattr(layer, attr, None)
+
+
+def _raw_layer_locked(layer: Any) -> Any:
+    """Read raw locked before LayerProxy._optional_bool coerces strings or numbers."""
+    return _raw_layer_bool(layer, "locked", "locked")
 
 
 def _raw_comp_num_layers(comp: Any) -> int | None:
@@ -859,8 +864,11 @@ def update_layer_structure(
         current = _layer_by_id(comp, layer_id)
         mismatch = (
             (three_d_layer is not _UNSET and current.three_d_layer is not three_d_layer)
-            or (enabled is not _UNSET and current.enabled is not enabled)
-            or (locked is not _UNSET and current.locked is not locked)
+            or (
+                enabled is not _UNSET
+                and _raw_layer_bool(current, "enabled", "enabled") is not enabled
+            )
+            or (locked is not _UNSET and _raw_layer_bool(current, "locked", "locked") is not locked)
             or (
                 parent_id is not _UNSET
                 and (

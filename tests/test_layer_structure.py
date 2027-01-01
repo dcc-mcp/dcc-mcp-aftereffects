@@ -945,3 +945,119 @@ def test_m1b_post_dispatch_http_truncation_is_single_write(
             remove_layer(7, 31, expected_project_path=project_path, app_factory=AfterEffects)
     assert caught.value.data["write_dispatched"] is True
     assert [m for ns, m, _ in calls if m == method] == [method]
+
+
+@pytest.mark.parametrize(
+    ("field", "expected", "raw_readback"),
+    [
+        ("enabled", False, 0),
+        ("enabled", False, 0.0),
+        ("enabled", False, "false"),
+        ("enabled", False, "False"),
+        ("enabled", False, None),
+        ("enabled", True, 1),
+        ("enabled", True, "true"),
+        ("locked", False, 0),
+        ("locked", False, 0.0),
+        ("locked", False, "false"),
+        ("locked", False, None),
+        ("locked", True, 1),
+        ("locked", True, "true"),
+    ],
+)
+def test_update_layer_structure_rejects_coercible_raw_switch_readback(
+    tmp_path, monkeypatch, field, expected, raw_readback
+):
+    import json
+
+    project_path = str(tmp_path / "shot.aep")
+    before = dict(LAYER)
+    if field == "locked" and expected is False:
+        before["locked"] = True
+    elif field == "enabled" and expected is True:
+        before["enabled"] = False
+    after = {**before, field: raw_readback}
+    get_by_id_calls = 0
+
+    def handle(namespace, req_method, args):
+        nonlocal get_by_id_calls
+        if (namespace, req_method) == ("project", "getActive"):
+            body = json.dumps({"result": {"name": "shot.aep", "path": project_path}}).encode(
+                "utf-8"
+            )
+        elif (namespace, req_method) == ("project", "getCompositions"):
+            body = json.dumps({"result": [{**COMP, "numLayers": 1}]}).encode("utf-8")
+        elif (namespace, req_method) == ("layer", "getById"):
+            get_by_id_calls += 1
+            payload = before if get_by_id_calls == 1 else after
+            body = json.dumps({"result": payload}).encode("utf-8")
+        elif (namespace, req_method) == ("layer", "updateLayer"):
+            body = json.dumps({"result": {**before, field: expected}}).encode("utf-8")
+        else:
+            raise AssertionError(f"unexpected RPC {namespace}.{req_method}")
+        return _raw_http_response(body, content_length=len(body))
+
+    calls = _install_http_broker(monkeypatch, ["getById", "updateLayer"], handle)
+    with pytest.raises(HostScriptError, match="readback mismatch") as caught:
+        update_layer_structure(
+            7,
+            31,
+            expected_project_path=project_path,
+            app_factory=AfterEffects,
+            **{field: expected},
+        )
+    assert [m for _ns, m, _ in calls if m == "updateLayer"] == ["updateLayer"]
+    assert caught.value.data == {
+        "composition_id": 7,
+        "layer_id": 31,
+        "write_dispatched": True,
+    }
+
+
+@pytest.mark.parametrize(
+    ("before_switches", "updates"),
+    [
+        ({"enabled": True, "locked": False}, {"enabled": False, "locked": True}),
+        ({"enabled": False, "locked": True}, {"enabled": True, "locked": False}),
+    ],
+)
+def test_update_layer_structure_accepts_strict_boolean_switch_readback(
+    tmp_path, monkeypatch, before_switches, updates
+):
+    import json
+
+    project_path = str(tmp_path / "shot.aep")
+    before = {**LAYER, **before_switches}
+    after = {**before, **updates}
+    get_by_id_calls = 0
+
+    def handle(namespace, req_method, args):
+        nonlocal get_by_id_calls
+        if (namespace, req_method) == ("project", "getActive"):
+            body = json.dumps({"result": {"name": "shot.aep", "path": project_path}}).encode(
+                "utf-8"
+            )
+        elif (namespace, req_method) == ("project", "getCompositions"):
+            body = json.dumps({"result": [{**COMP, "numLayers": 1}]}).encode("utf-8")
+        elif (namespace, req_method) == ("layer", "getById"):
+            get_by_id_calls += 1
+            payload = before if get_by_id_calls == 1 else after
+            body = json.dumps({"result": payload}).encode("utf-8")
+        elif (namespace, req_method) == ("layer", "updateLayer"):
+            body = json.dumps({"result": after}).encode("utf-8")
+        else:
+            raise AssertionError(f"unexpected RPC {namespace}.{req_method}")
+        return _raw_http_response(body, content_length=len(body))
+
+    calls = _install_http_broker(monkeypatch, ["getById", "updateLayer"], handle)
+    result = update_layer_structure(
+        7,
+        31,
+        expected_project_path=project_path,
+        app_factory=AfterEffects,
+        **updates,
+    )
+    assert [m for _ns, m, _ in calls if m == "updateLayer"] == ["updateLayer"]
+    assert result["updated"] is True
+    for key, value in updates.items():
+        assert result["layer"][key] is value
