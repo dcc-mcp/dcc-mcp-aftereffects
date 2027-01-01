@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.13.0](https://github.com/dcc-mcp/dcc-mcp-aftereffects/compare/v0.12.0...v0.13.0) (2027-01-01)
+
+
+### Features
+
+* **project:** align adobepy 0.23.0 and expose project/footage readback metadata ([#81](https://github.com/dcc-mcp/dcc-mcp-aftereffects/issues/81)) ([d33daf2](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/d33daf2a095699006b816c8fa3bfe04cf5966e52))
+
+
+### Bug Fixes
+
+* **layers:** validate composite update_layer inputs, move target, and curve capability before writes ([#78](https://github.com/dcc-mcp/dcc-mcp-aftereffects/issues/78)) ([1be71f4](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/1be71f46bf305536b3d076491fa26eb927164cd9))
+
 ## [0.12.0](https://github.com/dcc-mcp/dcc-mcp-aftereffects/compare/v0.11.0...v0.12.0) (2026-12-28)
 
 
