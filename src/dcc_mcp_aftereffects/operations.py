@@ -531,6 +531,57 @@ def list_fonts(*, app_factory=AfterEffects) -> dict[str, Any]:
     return app_factory().fonts
 
 
+def _validate_update_layer_inputs(
+    *,
+    text: str | None,
+    text_properties: dict[str, Any] | None,
+    position: list[float] | None,
+    scale: list[float] | None,
+    rotation: float | None,
+    opacity: float | None,
+    anchor_point: list[float] | None,
+    property_name: str | None,
+    keyframes: list[dict[str, Any]] | None,
+    move: str | None,
+    relative_to: Any,
+) -> None:
+    if text is not None and not isinstance(text, str):
+        raise ValueError("text must be a string")
+    if text_properties is not None:
+        if not isinstance(text_properties, dict):
+            raise ValueError("text_properties must be an object")
+        if text_properties.keys() & {"text", "command_name", "timeout_ms"}:
+            raise ValueError("text_properties must contain style fields, not text or SDK controls")
+    for field, number in (("rotation", rotation), ("opacity", opacity)):
+        if number is not None:
+            _finite_number(number, field)
+    for field, vector in (
+        ("position", position),
+        ("scale", scale),
+        ("anchor_point", anchor_point),
+    ):
+        if vector is not None:
+            if not isinstance(vector, (list, tuple)) or len(vector) not in (2, 3):
+                raise ValueError(f"{field} must be a 2- or 3-element numeric sequence")
+            for element in vector:
+                _finite_number(element, field)
+    if (property_name is None) != (keyframes is None):
+        raise ValueError("property_name and keyframes must be provided together")
+    if property_name is not None:
+        if not isinstance(property_name, str) or not property_name.strip():
+            raise ValueError("property_name must be a non-empty string")
+        if not isinstance(keyframes, list):
+            raise ValueError("keyframes must be a list")
+        if any(not isinstance(item, dict) for item in keyframes):
+            raise ValueError("Each keyframe must be an object")
+    if move is not None and move not in {"beginning", "end", "before", "after"}:
+        raise ValueError(f"Unsupported layer move: {move}")
+    if move in {"before", "after"} and relative_to is None:
+        raise ValueError("relative_to is required for before/after moves")
+    if relative_to is not None and move not in {"before", "after"}:
+        raise ValueError("relative_to is only valid for before/after moves")
+
+
 def update_layer(
     composition: Any = None,
     layer: Any = None,
@@ -548,9 +599,23 @@ def update_layer(
     relative_to: Any = None,
     app_factory=AfterEffects,
 ) -> dict[str, Any]:
+    _validate_update_layer_inputs(
+        text=text,
+        text_properties=text_properties,
+        position=position,
+        scale=scale,
+        rotation=rotation,
+        opacity=opacity,
+        anchor_point=anchor_point,
+        property_name=property_name,
+        keyframes=keyframes,
+        move=move,
+        relative_to=relative_to,
+    )
     app = app_factory()
     comp, composition_resolved_via = _resolve_composition(app, composition)
     value, layer_resolved_via = _resolve_layer(comp, layer)
+    move_target = _layer(comp, relative_to) if move in {"before", "after"} else None
     style_readback = None
     if text is not None:
         value.set_source_text(text, **(text_properties or {}))
@@ -558,8 +623,6 @@ def update_layer(
         # The published SDK validates the bridge capability and uses its
         # stable-layer style-only write, preserving words at every key.
         # Run it before any transform/stacking edit so refusal is zero-write.
-        if text_properties.keys() & {"text", "command_name", "timeout_ms"}:
-            raise ValueError("text_properties must contain style fields, not text or SDK controls")
         source = value.set_source_text(None, **text_properties)
         style_readback = {
             "text": source.text,
@@ -579,21 +642,16 @@ def update_layer(
             opacity=opacity,
             anchor_point=anchor_point,
         )
-    if property_name is not None or keyframes is not None:
-        if property_name is None or keyframes is None:
-            raise ValueError("property_name and keyframes must be provided together")
+    if property_name is not None:
         value = value.set_keyframes(property_name, keyframes)
     if move == "beginning":
         value = value.move_to_beginning()
     elif move == "end":
         value = value.move_to_end()
-    elif move in {"before", "after"}:
-        if relative_to is None:
-            raise ValueError("relative_to is required for before/after moves")
-        target = _layer(comp, relative_to)
-        value = value.move_before(target) if move == "before" else value.move_after(target)
-    elif move is not None:
-        raise ValueError(f"Unsupported layer move: {move}")
+    elif move == "before":
+        value = value.move_before(move_target)
+    elif move == "after":
+        value = value.move_after(move_target)
     return {
         "layer": _layer_data(value),
         "resolved_via": {

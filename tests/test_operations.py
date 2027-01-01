@@ -287,6 +287,128 @@ def test_update_layer_empty_style_dict_does_not_prevent_transform():
     )
 
 
+@pytest.mark.parametrize(
+    ("extra", "match"),
+    [
+        ({"property_name": "opacity"}, "provided together"),
+        ({"keyframes": [{"time": 0, "value": 100}]}, "provided together"),
+        ({"property_name": "   ", "keyframes": []}, "non-empty string"),
+        ({"property_name": "opacity", "keyframes": "bad"}, "must be a list"),
+        ({"property_name": "opacity", "keyframes": [123]}, "must be an object"),
+        ({"move": "invalid"}, "Unsupported layer move"),
+        ({"move": "before"}, "relative_to is required"),
+        ({"move": "after"}, "relative_to is required"),
+        ({"move": "end", "relative_to": 11}, "only valid for before/after"),
+        ({"relative_to": 11}, "only valid for before/after"),
+        ({"text_properties": {"text": "inject"}}, "style fields"),
+        ({"text_properties": {"command_name": "x"}}, "style fields"),
+        ({"text_properties": {"timeout_ms": 10}}, "style fields"),
+        ({"text_properties": ["bad"]}, "must be an object"),
+        ({"text": 123}, "must be a string"),
+        ({"rotation": float("nan")}, "finite number"),
+        ({"opacity": True}, "finite number"),
+        ({"position": [100]}, "2- or 3-element"),
+        ({"scale": [100, 100, 100, 100]}, "2- or 3-element"),
+        ({"anchor_point": ["x", 0]}, "finite number"),
+    ],
+)
+def test_update_layer_rejects_invalid_composite_inputs_before_host_access(extra, match):
+    app_factory = mock.Mock()
+    kwargs = {"text": "Updated", "rotation": 30, **extra}
+    with pytest.raises(ValueError, match=match):
+        update_layer(1, 13, app_factory=app_factory, **kwargs)
+    app_factory.assert_not_called()
+
+
+def test_update_layer_resolves_missing_move_target_before_any_write():
+    text_layer = layer(id=13)
+    for method in ("set_source_text", "set_transform", "set_keyframes", "move_before"):
+        setattr(text_layer, method, mock.Mock(return_value=text_layer))
+    composition = item(layers=[text_layer], get_layer_by_id=mock.Mock(return_value=None))
+    composition.get_layer_by_id.side_effect = lambda key: text_layer if key == 13 else None
+    app_factory = mock.Mock(
+        return_value=SimpleNamespace(project=SimpleNamespace(compositions=[composition]))
+    )
+    with pytest.raises(HostScriptError, match="999"):
+        update_layer(
+            1,
+            13,
+            text="Updated",
+            position=[100, 200],
+            property_name="opacity",
+            keyframes=[{"time": 0, "value": 50}],
+            move="before",
+            relative_to=999,
+            app_factory=app_factory,
+        )
+    text_layer.set_source_text.assert_not_called()
+    text_layer.set_transform.assert_not_called()
+    text_layer.set_keyframes.assert_not_called()
+    text_layer.move_before.assert_not_called()
+
+
+def test_update_layer_style_only_with_missing_move_target_performs_zero_writes():
+    text_layer = layer(id=13)
+    for method in ("set_source_text", "set_transform", "set_keyframes", "move_after"):
+        setattr(text_layer, method, mock.Mock(return_value=text_layer))
+    composition = item(layers=[text_layer])
+    composition.get_layer_by_id = mock.Mock(
+        side_effect=lambda key: text_layer if key == 13 else None
+    )
+    app_factory = mock.Mock(
+        return_value=SimpleNamespace(project=SimpleNamespace(compositions=[composition]))
+    )
+    with pytest.raises(HostScriptError, match="Missing"):
+        update_layer(
+            1,
+            13,
+            text_properties={"fontSize": 42},
+            move="after",
+            relative_to="Missing",
+            app_factory=app_factory,
+        )
+    text_layer.set_source_text.assert_not_called()
+    text_layer.set_transform.assert_not_called()
+    text_layer.set_keyframes.assert_not_called()
+    text_layer.move_after.assert_not_called()
+
+
+def test_update_layer_composite_edit_with_valid_move_before_runs_in_order():
+    call_order = []
+    text_layer = layer(id=10, name="Title")
+    target_layer = layer(id=11, name="Anchor")
+    text_layer.set_source_text = mock.Mock(side_effect=lambda *a, **kw: call_order.append("text"))
+    text_layer.set_transform = mock.Mock(
+        side_effect=lambda *a, **kw: (call_order.append("transform"), text_layer)[1]
+    )
+    text_layer.set_keyframes = mock.Mock(
+        side_effect=lambda *a, **kw: (call_order.append("keyframes"), text_layer)[1]
+    )
+    text_layer.move_before = mock.Mock(
+        side_effect=lambda target: (call_order.append(("move_before", target.id)), text_layer)[1]
+    )
+    composition = item(layers=[text_layer, target_layer])
+    composition.get_layer_by_id = mock.Mock(
+        side_effect=lambda key: {10: text_layer, 11: target_layer}.get(key)
+    )
+    app_factory = mock.Mock(
+        return_value=SimpleNamespace(project=SimpleNamespace(compositions=[composition]))
+    )
+    result = update_layer(
+        1,
+        10,
+        text="Updated",
+        position=[100, 200],
+        property_name="opacity",
+        keyframes=[{"time": 0, "value": 50}],
+        move="before",
+        relative_to=11,
+        app_factory=app_factory,
+    )
+    assert result["updated"] is True
+    assert call_order == ["text", "transform", "keyframes", ("move_before", 11)]
+
+
 def test_render_queue_tools_cover_queue_control_items_and_output_modules(tmp_path):
     module = output_module()
     module.set_output_path = mock.Mock(return_value=module)
