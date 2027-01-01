@@ -20,7 +20,7 @@ tools:
     timeout_hint_secs: 30
     source_file: scripts/list_compositions.py
   - name: save_project
-    description: Save the After Effects project to an explicit absolute .aep path and report fresh save_verified/dirty/path readback.
+    description: Save the After Effects project to an explicit absolute .aep path and report fresh save_verified/dirty/path readback. On unknown or timed-out outcomes, inspect the project and target file read-only before deciding whether to save again.
     input_schema:
       type: object
       required: [path]

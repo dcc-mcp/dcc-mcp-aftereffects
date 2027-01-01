@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.metadata
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
@@ -11,6 +12,7 @@ from adobe.core.errors import IdentityUnavailableError
 from adobe.core.runtime_identity import RuntimeIdentityAttestation
 
 from .bridge_rejection import BrokerRejection, extract_rejection
+from .install_discovery import MIN_ADOBEPY_VERSION
 
 REQUIRED_METHODS: Mapping[str, tuple[str, ...]] = {
     "app": ("getVersion", "openProject"),
@@ -170,6 +172,27 @@ def _normalize_runtime_identity(value: object) -> dict[str, Any] | None:
     }
 
 
+def _installed_adobepy_version() -> str | None:
+    try:
+        return importlib.metadata.version("adobepy")
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
+def runtime_version_mismatch_reason(identity: Mapping[str, Any] | None) -> str | None:
+    """Return a diagnostic when the installed SDK or attested broker differs from the pin."""
+    expected = str(MIN_ADOBEPY_VERSION)
+    sdk_version = _installed_adobepy_version()
+    broker = identity.get("broker") if isinstance(identity, Mapping) else None
+    broker_version = broker.get("version") if isinstance(broker, Mapping) else None
+    if sdk_version != expected or broker_version != expected:
+        return (
+            f"adobepy runtime version mismatch: expected {expected} "
+            f"(sdk={sdk_version or 'unknown'}, broker={broker_version or 'unknown'})"
+        )
+    return None
+
+
 def probe_aftereffects(
     *,
     broker_url: str | None = None,
@@ -267,6 +290,15 @@ def probe_aftereffects(
             target=target,
             error_type="runtime_identity_mismatch",
         )
+    version_mismatch = runtime_version_mismatch_reason(identity)
+    if version_mismatch is not None:
+        return AfterEffectsStatus(
+            False,
+            version_mismatch,
+            version=version,
+            target=target,
+            error_type="runtime_version_mismatch",
+        )
     return AfterEffectsStatus(
         True,
         version=version,
@@ -275,4 +307,9 @@ def probe_aftereffects(
     )
 
 
-__all__ = ["AfterEffectsStatus", "REQUIRED_METHODS", "probe_aftereffects"]
+__all__ = [
+    "AfterEffectsStatus",
+    "REQUIRED_METHODS",
+    "probe_aftereffects",
+    "runtime_version_mismatch_reason",
+]

@@ -103,3 +103,52 @@ def test_probe_rejects_missing_project_readback_or_save_methods_before_host_call
         assert not status.ready
         assert f"{namespace}.{dropped}" in status.reason
         app_factory.assert_not_called()
+
+
+def test_probe_rejects_mixed_sdk_and_broker_versions_without_receipt(monkeypatch):
+    import importlib.metadata
+
+    from adobe.core.runtime_identity import RuntimeIdentityAttestation
+    from test_adobepy_compat import identity_wire
+
+    client = SimpleNamespace(capabilities=lambda: capability_payload())
+
+    # SDK 0.23.0 + Broker 0.19.0
+    wire_old_broker = identity_wire()
+    wire_old_broker["broker"]["runtimeVersion"] = "0.19.0"
+    status_old_broker = probe_aftereffects(
+        client=client,
+        app_factory=lambda **_kwargs: SimpleNamespace(
+            version="24.6.2",
+            runtime_identity=RuntimeIdentityAttestation.from_broker(wire_old_broker),
+        ),
+    )
+    assert status_old_broker.ready is False
+    assert status_old_broker.error_type == "runtime_version_mismatch"
+    assert "0.23.0" in status_old_broker.reason
+    assert "0.19.0" in status_old_broker.reason
+
+    # SDK 0.19.0 + Broker 0.23.0
+    monkeypatch.setattr(importlib.metadata, "version", lambda name: "0.19.0")
+    status_old_sdk = probe_aftereffects(
+        client=client,
+        app_factory=lambda **_kwargs: SimpleNamespace(
+            version="24.6.2",
+            runtime_identity=RuntimeIdentityAttestation.from_broker(identity_wire()),
+        ),
+    )
+    assert status_old_sdk.ready is False
+    assert status_old_sdk.error_type == "runtime_version_mismatch"
+    assert "0.23.0" in status_old_sdk.reason
+    assert "0.19.0" in status_old_sdk.reason
+
+    # Matching 0.23.0 + 0.23.0 remains ready
+    monkeypatch.setattr(importlib.metadata, "version", lambda name: "0.23.0")
+    status_matched = probe_aftereffects(
+        client=client,
+        app_factory=lambda **_kwargs: SimpleNamespace(
+            version="24.6.2",
+            runtime_identity=RuntimeIdentityAttestation.from_broker(identity_wire()),
+        ),
+    )
+    assert status_matched.ready is True

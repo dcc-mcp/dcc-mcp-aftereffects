@@ -8,12 +8,14 @@ import os
 import sys
 import tempfile
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Iterable
 
 from adobe.after_effects import AfterEffects
 from adobe.core.dom import DomObject
 from adobe.core.errors import AdobePythonError, HostScriptError
+from adobe.dcc_mcp import adobe_error_context
 
 from ._preview_png import (
     PngFormatError,
@@ -240,13 +242,49 @@ def open_project(path: str, *, app_factory=AfterEffects) -> dict[str, Any]:
     return {"name": project.name, "item_count": project.item_count, "opened": True}
 
 
+def _is_stale_save_fallback(project: Any, saved: Any) -> bool:
+    """Detect adobepy ProjectProxy.save returning stale self._payload on empty response."""
+    if saved is None:
+        return True
+    saved_payload = getattr(saved, "_payload", None)
+    project_payload = getattr(project, "_payload", None)
+    if isinstance(saved_payload, Mapping) and isinstance(project_payload, Mapping):
+        return saved_payload == {**project_payload, "saveVerified": None, "dirty": None}
+    return False
+
+
 def save_project(path: str | None = None, *, app_factory=AfterEffects) -> dict[str, Any]:
     target_path = _absolute_path(path, suffix=".aep") if path else None
     app = app_factory()
     _require_method_if_supported(app, "project", "getActive")
     _require_method_if_supported(app, "project", "save")
     project = _project(app)
-    saved = project.save(target_path)
+    try:
+        saved = project.save(target_path)
+    except (AdobePythonError, TimeoutError, OSError) as exc:
+        diagnostics = {**adobe_error_context(exc), "retryable": False}
+        return {
+            "name": None,
+            "path": None,
+            "dirty": None,
+            "saved": False,
+            "save_verified": None,
+            "save_status": "unknown",
+            "requested_path": target_path,
+            "save_error": str(exc),
+            "save_error_type": type(exc).__name__,
+            "save_error_code": exc.code if isinstance(exc, AdobePythonError) else None,
+            "adobepy": diagnostics,
+        }
+    if _is_stale_save_fallback(project, saved):
+        return {
+            "name": None,
+            "path": None,
+            "dirty": None,
+            "saved": False,
+            "save_verified": None,
+            "save_status": "unknown",
+        }
     save_verified = _optional_bool_attr(saved, "save_verified")
     if save_verified is True:
         save_status = "verified"
@@ -255,9 +293,7 @@ def save_project(path: str | None = None, *, app_factory=AfterEffects) -> dict[s
     else:
         save_status = "unknown"
     return {
-        "name": getattr(saved, "name", None)
-        if saved is not None
-        else getattr(project, "name", None),
+        "name": _optional_str_attr(saved, "name"),
         "path": _optional_str_attr(saved, "path"),
         "dirty": _optional_bool_attr(saved, "dirty"),
         "saved": save_verified is True,
@@ -273,14 +309,14 @@ def list_project_items(
     name: str | None = None,
     app_factory=AfterEffects,
 ) -> dict[str, Any]:
-    kind_methods = {
-        "all": ("project", "getItems"),
-        "composition": ("project", "getCompositions"),
-        "footage": ("project", "getFootageItems"),
-        "folder": ("project", "getFolders"),
-        "selected": ("project", "getSelectedItems"),
+    kind_specs = {
+        "all": ("project", "getItems", "items"),
+        "composition": ("project", "getCompositions", "compositions"),
+        "footage": ("project", "getFootageItems", "footage_items"),
+        "folder": ("project", "getFolders", "folders"),
+        "selected": ("project", "getSelectedItems", "selected_items"),
     }
-    if item_id is None and name is None and kind not in kind_methods:
+    if item_id is None and name is None and kind not in kind_specs:
         raise ValueError(f"Unsupported item kind: {kind}")
     app = app_factory()
     _require_method_if_supported(app, "project", "getActive")
@@ -294,17 +330,10 @@ def list_project_items(
         project = _project(app)
         values = project.get_items_by_name(name)
     else:
-        namespace, method = kind_methods[kind]
+        namespace, method, attr_name = kind_specs[kind]
         _require_method_if_supported(app, namespace, method)
         project = _project(app)
-        collections = {
-            "all": project.items,
-            "composition": project.compositions,
-            "footage": project.footage_items,
-            "folder": project.folders,
-            "selected": project.selected_items,
-        }
-        values = collections[kind]
+        values = getattr(project, attr_name)
     return {"items": [_item_data(item) for item in values], "count": len(values)}
 
 

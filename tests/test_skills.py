@@ -105,6 +105,149 @@ def test_save_project_skill_entrypoint_surfaces_verification_states(
     assert result["context"]["save_status"] == expected_status
     assert result["context"]["path"] == actual_path
     assert result["context"]["requested_path"] == requested
+    if save_verified is None:
+        assert "try again" not in result["prompt"].lower()
+        assert "read-only" in result["prompt"].lower()
+
+
+@pytest.mark.parametrize(
+    ("outcome", "expected_code"),
+    [
+        ("readback_error", -32004),
+        ("timeout", -32007),
+    ],
+)
+def test_save_project_skill_post_dispatch_error_forbids_blind_retry(
+    tmp_path, monkeypatch, outcome, expected_code
+):
+    from adobe.core.errors import HostScriptError
+    from adobe.core.errors import TimeoutError as AdobeTimeoutError
+
+    requested = str(tmp_path / "target.aep")
+    old_path = str(tmp_path / "old.aep")
+    calls = []
+
+    class Broker:
+        def capabilities(self):
+            return [
+                {
+                    "capabilities": {
+                        "host": "after-effects",
+                        "namespaces": ["project"],
+                        "methods": {"project": ["getActive", "save"]},
+                    }
+                }
+            ]
+
+        def call(self, host, namespace, method, *, args, **kwargs):
+            calls.append((namespace, method, args))
+            if (namespace, method) == ("project", "getActive"):
+                return {"name": "old.aep", "path": old_path, "dirty": True}
+            if (namespace, method) == ("project", "save"):
+                if outcome == "timeout":
+                    raise AdobeTimeoutError("RPC timed out")
+                raise HostScriptError("app.project unavailable after save")
+            raise AssertionError(f"unexpected RPC {namespace}.{method}")
+
+    monkeypatch.setattr("adobe.after_effects.session.BrokerClient", lambda **kw: Broker())
+    module = load_script("save_project")
+    result = module.main(path=requested)
+
+    assert calls == [("project", "getActive", ()), ("project", "save", (requested,))]
+    assert result["success"] is False
+    assert result["context"]["saved"] is False
+    assert result["context"]["save_verified"] is None
+    assert result["context"]["save_status"] == "unknown"
+    assert result["context"]["name"] is None
+    assert result["context"]["path"] is None
+    assert result["context"]["dirty"] is None
+    assert result["context"]["requested_path"] == requested
+    assert result["context"]["adobepy"]["error_code"] == expected_code
+    assert result["context"]["adobepy"]["retryable"] is False
+    assert "try again" not in result["prompt"].lower()
+    assert "do not retry" in result["prompt"].lower()
+    solutions = result["context"].get("possible_solutions", [])
+    assert all("retry with a longer timeout" not in s.lower() for s in solutions)
+
+
+@pytest.mark.parametrize("raw_response", [None, {}])
+def test_save_project_skill_empty_response_hides_stale_old_project(
+    tmp_path, monkeypatch, raw_response
+):
+    requested = str(tmp_path / "new.aep")
+    old_path = str(tmp_path / "old.aep")
+    calls = []
+
+    class Broker:
+        def capabilities(self):
+            return [
+                {
+                    "capabilities": {
+                        "host": "after-effects",
+                        "namespaces": ["project"],
+                        "methods": {"project": ["getActive", "save"]},
+                    }
+                }
+            ]
+
+        def call(self, host, namespace, method, *, args, **kwargs):
+            calls.append((namespace, method, args))
+            if (namespace, method) == ("project", "getActive"):
+                return {"name": "old.aep", "path": old_path, "dirty": True}
+            if (namespace, method) == ("project", "save"):
+                return raw_response
+            raise AssertionError(f"unexpected RPC {namespace}.{method}")
+
+    monkeypatch.setattr("adobe.after_effects.session.BrokerClient", lambda **kw: Broker())
+    module = load_script("save_project")
+    result = module.main(path=requested)
+
+    assert calls == [("project", "getActive", ()), ("project", "save", (requested,))]
+    assert result["success"] is False
+    assert result["context"]["saved"] is False
+    assert result["context"]["save_verified"] is None
+    assert result["context"]["save_status"] == "unknown"
+    assert result["context"]["name"] is None
+    assert result["context"]["path"] is None
+    assert result["context"]["dirty"] is None
+    assert result["context"]["requested_path"] == requested
+    assert "try again" not in result["prompt"].lower()
+    assert "read-only" in result["prompt"].lower()
+
+
+@pytest.mark.parametrize("failure_mode", ["relative_path", "no_active", "missing_capability"])
+def test_save_project_skill_preflight_failures_are_deterministic_zero_write(
+    tmp_path, monkeypatch, failure_mode
+):
+    calls = []
+    methods = ["getActive"] if failure_mode == "missing_capability" else ["getActive", "save"]
+
+    class Broker:
+        def capabilities(self):
+            return [
+                {
+                    "capabilities": {
+                        "host": "after-effects",
+                        "namespaces": ["project"],
+                        "methods": {"project": methods},
+                    }
+                }
+            ]
+
+        def call(self, host, namespace, method, *, args, **kwargs):
+            calls.append((namespace, method, args))
+            if (namespace, method) == ("project", "getActive"):
+                return None
+            raise AssertionError(f"unexpected RPC {namespace}.{method}")
+
+    monkeypatch.setattr("adobe.after_effects.session.BrokerClient", lambda **kw: Broker())
+    module = load_script("save_project")
+    target = "relative.aep" if failure_mode == "relative_path" else str(tmp_path / "target.aep")
+    result = module.main(path=target)
+
+    assert result["success"] is False
+    assert "save_status" not in result["context"]
+    assert all(method != "save" for _ns, method, _args in calls)
 
 
 class _MotionIntroQueue:
