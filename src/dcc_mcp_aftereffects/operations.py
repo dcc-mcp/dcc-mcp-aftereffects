@@ -40,6 +40,8 @@ TOOL_NAMESPACE_COVERAGE = {
         "set_transform_keyframes",
         "create_structure_layer",
         "update_layer_structure",
+        "duplicate_layer",
+        "remove_layer",
     ),
     "mask": ("inspect_layer",),
     "effect": ("inspect_layer",),
@@ -159,17 +161,62 @@ def _layer(composition: Any, key: Any) -> Any:
     return layer if layer is not None else _find_by_key(composition.layers, key, "layer")
 
 
-def _composition_by_id(app: Any, composition_id: int) -> Any:
+def _layer_id(layer_id: Any) -> int:
+    if isinstance(layer_id, bool) or not isinstance(layer_id, int) or layer_id < 1:
+        raise ValueError("layer_id must be a positive integer layer ID")
+    return layer_id
+
+
+def _validate_layer_time(value: Any, field: str) -> float:
+    if type(value) not in (int, float) or not math.isfinite(float(value)):
+        raise ValueError(f"{field} must be a finite number")
+    number = float(value)
+    if number < -10800.0 or number > 10800.0:
+        raise ValueError(f"{field} must be within [-10800, 10800]")
+    return number
+
+
+def _validate_expected_project_path(expected_project_path: Any) -> str:
+    if not isinstance(expected_project_path, str) or not expected_project_path.strip():
+        raise ValueError("expected_project_path must be a non-empty absolute path")
+    return _absolute_path(expected_project_path)
+
+
+def _normalize_compare_path(path: str) -> str:
+    text = str(Path(path).expanduser())
+    if os.name == "nt" and text.startswith("\\\\?\\") and len(text) > 6 and text[5] == ":":
+        text = text[4:]
+    normalized = os.path.normpath(text)
+    return os.path.normcase(normalized) if os.name == "nt" else normalized
+
+
+def _require_expected_project(project: Any, expected_project_path: str) -> None:
+    actual = _optional_str_attr(project, "path")
+    if actual is None:
+        raise HostScriptError(
+            "Active After Effects project is unsaved; expected saved project path does not match"
+        )
+    if _normalize_compare_path(actual) != _normalize_compare_path(expected_project_path):
+        raise HostScriptError(
+            f"Active After Effects project path mismatch: expected {expected_project_path}, got {actual}"
+        )
+
+
+def _composition_by_id_from_project(project: Any, composition_id: int) -> Any:
     _composition_id(composition_id)
-    for comp in _project(app).compositions:
+    for comp in project.compositions:
         if type(comp.id) is int and comp.id == composition_id:
             return comp
     raise HostScriptError(f"After Effects composition ID {composition_id} was not found")
 
 
+def _composition_by_id(app: Any, composition_id: int) -> Any:
+    _composition_id(composition_id)
+    return _composition_by_id_from_project(_project(app), composition_id)
+
+
 def _layer_by_id(comp: Any, layer_id: int) -> Any:
-    if isinstance(layer_id, bool) or not isinstance(layer_id, int) or layer_id < 1:
-        raise ValueError("layer_id must be a positive integer layer ID")
+    _layer_id(layer_id)
     # Legacy getById can fall back to a matching index or name.
     layer = comp.get_layer_by_id(layer_id)
     if (
@@ -183,6 +230,31 @@ def _layer_by_id(comp: Any, layer_id: int) -> Any:
             f"After Effects layer ID {layer_id} was not found in composition {comp.id}"
         )
     return layer
+
+
+def _timing_tolerance(comp: Any) -> float:
+    frame_rate = getattr(comp, "frame_rate", None)
+    if (
+        type(frame_rate) in (int, float)
+        and math.isfinite(float(frame_rate))
+        and float(frame_rate) > 0
+    ):
+        return max(1e-4, 0.5 / float(frame_rate) + 1e-4)
+    return 1e-4
+
+
+def _stable_comp_layer_ids(comp: Any, *, error_message: str) -> set[int]:
+    ids: set[int] = set()
+    for item in comp.layers:
+        if (
+            type(item.id) is not int
+            or item.id < 1
+            or type(item.comp_id) is not int
+            or item.comp_id != comp.id
+        ):
+            raise HostScriptError(error_message)
+        ids.add(item.id)
+    return ids
 
 
 def _resolve_composition(app: Any, key: Any) -> tuple[Any, str]:
@@ -581,46 +653,302 @@ def create_structure_layer(
 _UNSET = object()
 
 
+_LAYER_WRITE_ERRORS = (
+    AdobePythonError,
+    TimeoutError,
+    OSError,
+    http.client.HTTPException,
+    UnicodeDecodeError,
+)
+
+
 def update_layer_structure(
     composition_id: int,
     layer_id: int,
     *,
     three_d_layer: Any = _UNSET,
     parent_id: Any = _UNSET,
+    in_point: Any = _UNSET,
+    out_point: Any = _UNSET,
+    start_time: Any = _UNSET,
+    enabled: Any = _UNSET,
+    locked: Any = _UNSET,
+    expected_project_path: str | None = None,
     app_factory=AfterEffects,
 ) -> dict[str, Any]:
-    """Omit parent_id to preserve the current parent, or pass null to detach."""
-    if three_d_layer is _UNSET and parent_id is _UNSET:
-        raise ValueError("Provide three_d_layer or parent_id")
-    if three_d_layer is not _UNSET and type(three_d_layer) is not bool:
-        raise ValueError("three_d_layer must be a boolean")
+    """Update layer structure or timing by stable ID and read back the result.
+
+    Omit parent_id to preserve the current parent, or pass null to detach.
+    expected_project_path is a pre-write check via project.getActive; adobepy
+    0.23.0 layer.updateLayer does not accept a host-side expectedProjectPath lock.
+    """
+    _composition_id(composition_id)
+    _layer_id(layer_id)
+    mutable = (three_d_layer, parent_id, in_point, out_point, start_time, enabled, locked)
+    if all(value is _UNSET for value in mutable):
+        raise ValueError(
+            "Provide at least one of three_d_layer, parent_id, in_point, out_point, "
+            "start_time, enabled, or locked"
+        )
+    expected_path = (
+        _validate_expected_project_path(expected_project_path)
+        if expected_project_path is not None
+        else None
+    )
+    for field, value in (
+        ("three_d_layer", three_d_layer),
+        ("enabled", enabled),
+        ("locked", locked),
+    ):
+        if value is not _UNSET and type(value) is not bool:
+            raise ValueError(f"{field} must be a boolean")
+    if parent_id is not _UNSET and parent_id is not None:
+        _layer_id(parent_id)
+        if parent_id == layer_id:
+            raise ValueError("A layer cannot be its own parent")
+    planned_time_inputs: dict[str, float] = {}
+    for field, value in (
+        ("in_point", in_point),
+        ("out_point", out_point),
+        ("start_time", start_time),
+    ):
+        if value is not _UNSET:
+            planned_time_inputs[field] = _validate_layer_time(value, field)
+    if "in_point" in planned_time_inputs and "out_point" in planned_time_inputs:
+        if planned_time_inputs["in_point"] >= planned_time_inputs["out_point"]:
+            raise ValueError("in_point must be less than out_point")
+
     app = app_factory()
     app.require_method("layer", "updateLayer")
-    comp = _composition_by_id(app, composition_id)
+    project = _project(app)
+    if expected_path is not None:
+        _require_expected_project(project, expected_path)
+    comp = _composition_by_id_from_project(project, composition_id)
     layer = _layer_by_id(comp, layer_id)
-    changes = {}
+
+    changes: dict[str, Any] = {}
     if three_d_layer is not _UNSET:
         if layer.layer_type in ("camera", "light"):
             raise ValueError("Camera and light layers are always 3D")
         changes["three_d_layer"] = three_d_layer
+    if enabled is not _UNSET:
+        changes["enabled"] = enabled
+    if locked is not _UNSET:
+        changes["locked"] = locked
     if parent_id is not _UNSET:
-        if parent_id == layer_id:
-            raise ValueError("A layer cannot be its own parent")
         changes["parent"] = None if parent_id is None else _layer_by_id(comp, parent_id)
-    # The bridge checks cycles and locks before applying either change.
+    changes.update(planned_time_inputs)
+
+    other_changes = any(key != "locked" for key in changes)
+    if layer.locked is True and other_changes and locked is not False:
+        raise HostScriptError(
+            "Layer is locked; pass locked=False in the same update to change other properties"
+        )
+    if planned_time_inputs:
+        current_start = getattr(layer, "start_time", None)
+        current_in = getattr(layer, "in_point", None)
+        current_out = getattr(layer, "out_point", None)
+        for field, raw_value in (
+            ("start_time", current_start),
+            ("in_point", current_in),
+            ("out_point", current_out),
+        ):
+            if type(raw_value) not in (int, float) or not math.isfinite(float(raw_value)):
+                raise HostScriptError(
+                    f"After Effects layer {field} is not a finite number; cannot preflight timing update"
+                )
+        delta = (
+            planned_time_inputs["start_time"] - float(current_start)
+            if "start_time" in planned_time_inputs
+            else 0.0
+        )
+        projected_in = (
+            planned_time_inputs["in_point"]
+            if "in_point" in planned_time_inputs
+            else float(current_in) + delta
+        )
+        projected_out = (
+            planned_time_inputs["out_point"]
+            if "out_point" in planned_time_inputs
+            else float(current_out) + delta
+        )
+        if not math.isfinite(projected_in) or not math.isfinite(projected_out):
+            raise HostScriptError(
+                "Projected layer endpoints are not finite; cannot preflight timing update"
+            )
+        if projected_in >= projected_out:
+            raise ValueError(
+                f"in_point must be less than out_point ({projected_in} >= {projected_out})"
+            )
+
+    # The bridge also checks cycles and locks before applying changes.
     try:
         layer.update_layer(**changes)
         current = _layer_by_id(comp, layer_id)
-    except (AdobePythonError, OSError) as exc:
-        raise HostScriptError(f"{exc}. Inspect the layer before retrying.") from exc
-    if (three_d_layer is not _UNSET and current.three_d_layer is not three_d_layer) or (
-        parent_id is not _UNSET
-        and (type(current.parent_id) is not type(parent_id) or current.parent_id != parent_id)
-    ):
+    except _LAYER_WRITE_ERRORS as exc:
         raise HostScriptError(
-            "Layer structure readback mismatch. Inspect the layer before retrying."
+            f"{exc}. Inspect the layer before retrying.",
+            data={"composition_id": comp.id, "layer_id": layer_id, "write_dispatched": True},
+        ) from exc
+
+    mismatch = (
+        (three_d_layer is not _UNSET and current.three_d_layer is not three_d_layer)
+        or (enabled is not _UNSET and current.enabled is not enabled)
+        or (locked is not _UNSET and current.locked is not locked)
+        or (
+            parent_id is not _UNSET
+            and (type(current.parent_id) is not type(parent_id) or current.parent_id != parent_id)
+        )
+    )
+    if not mismatch and planned_time_inputs:
+        tolerance = _timing_tolerance(comp)
+        for field, expected_value in planned_time_inputs.items():
+            actual_value = getattr(current, field, None)
+            if (
+                type(actual_value) not in (int, float)
+                or not math.isfinite(float(actual_value))
+                or abs(float(actual_value) - expected_value) > tolerance
+            ):
+                mismatch = True
+                break
+        if not mismatch:
+            actual_in = getattr(current, "in_point", None)
+            actual_out = getattr(current, "out_point", None)
+            if (
+                type(actual_in) not in (int, float)
+                or type(actual_out) not in (int, float)
+                or not math.isfinite(float(actual_in))
+                or not math.isfinite(float(actual_out))
+                or float(actual_in) >= float(actual_out)
+            ):
+                mismatch = True
+    if mismatch:
+        raise HostScriptError(
+            "Layer structure readback mismatch. Inspect the layer before retrying.",
+            data={"composition_id": comp.id, "layer_id": layer_id, "write_dispatched": True},
         )
     return {"layer": _layer_data(current), "updated": True}
+
+
+def duplicate_layer(
+    composition_id: int,
+    layer_id: int,
+    *,
+    expected_project_path: str | None = None,
+    app_factory=AfterEffects,
+) -> dict[str, Any]:
+    """Duplicate a layer by stable ID and confirm the new layer ID by readback.
+
+    expected_project_path is a pre-write check via project.getActive; adobepy
+    0.23.0 layer.duplicate does not accept a host-side expectedProjectPath lock.
+    """
+    _composition_id(composition_id)
+    _layer_id(layer_id)
+    expected_path = (
+        _validate_expected_project_path(expected_project_path)
+        if expected_project_path is not None
+        else None
+    )
+    app = app_factory()
+    app.require_method("layer", "duplicate")
+    project = _project(app)
+    if expected_path is not None:
+        _require_expected_project(project, expected_path)
+    comp = _composition_by_id_from_project(project, composition_id)
+    layer = _layer_by_id(comp, layer_id)
+    before = _stable_comp_layer_ids(
+        comp, error_message="Cannot establish stable layer IDs before duplication"
+    )
+    if layer_id not in before:
+        raise HostScriptError(
+            f"After Effects layer ID {layer_id} was not found in composition {comp.id}"
+        )
+    try:
+        created = layer.duplicate()
+        if (
+            created is None
+            or (hasattr(created, "_payload") and not isinstance(created._payload, Mapping))
+            or type(created.id) is not int
+            or created.id < 1
+            or created.id == layer_id
+            or created.id in before
+            or type(created.comp_id) is not int
+            or created.comp_id != comp.id
+        ):
+            raise HostScriptError("Unexpected layer identity in duplication result")
+        duplicated = _layer_by_id(comp, created.id)
+    except _LAYER_WRITE_ERRORS as exc:
+        raise HostScriptError(
+            f"{exc}. A duplicated layer may remain. Inspect layer IDs before retrying.",
+            data={
+                "composition_id": comp.id,
+                "source_layer_id": layer_id,
+                "previous_layer_ids": sorted(before),
+                "write_dispatched": True,
+            },
+        ) from exc
+    return {
+        "layer": _layer_data(duplicated),
+        "source_layer_id": layer_id,
+        "composition_id": comp.id,
+        "duplicated": True,
+    }
+
+
+def remove_layer(
+    composition_id: int,
+    layer_id: int,
+    *,
+    expected_project_path: str | None = None,
+    app_factory=AfterEffects,
+) -> dict[str, Any]:
+    """Remove an unlocked layer by stable ID and confirm its absence by readback.
+
+    expected_project_path is a pre-write check via project.getActive; adobepy
+    0.23.0 layer.remove does not accept a host-side expectedProjectPath lock.
+    """
+    _composition_id(composition_id)
+    _layer_id(layer_id)
+    expected_path = (
+        _validate_expected_project_path(expected_project_path)
+        if expected_project_path is not None
+        else None
+    )
+    app = app_factory()
+    app.require_method("layer", "remove")
+    project = _project(app)
+    if expected_path is not None:
+        _require_expected_project(project, expected_path)
+    comp = _composition_by_id_from_project(project, composition_id)
+    layer = _layer_by_id(comp, layer_id)
+    if layer.locked is True:
+        raise HostScriptError("Cannot remove a locked layer; unlock it explicitly first")
+    try:
+        removed = layer.remove()
+        if removed is not True:
+            raise HostScriptError("After Effects layer removal returned false")
+        remaining_layers = list(comp.layers)
+        for item in remaining_layers:
+            if (
+                type(item.id) is not int
+                or item.id < 1
+                or type(item.comp_id) is not int
+                or item.comp_id != comp.id
+            ):
+                raise HostScriptError("Cannot verify remaining layer IDs after removal")
+        if any(item.id == layer_id for item in remaining_layers):
+            raise HostScriptError(f"After Effects layer ID {layer_id} still exists after removal")
+    except _LAYER_WRITE_ERRORS as exc:
+        raise HostScriptError(
+            f"{exc}. The layer may already have been removed. Inspect layer IDs before retrying.",
+            data={"composition_id": comp.id, "layer_id": layer_id, "write_dispatched": True},
+        ) from exc
+    return {
+        "composition_id": comp.id,
+        "layer_id": layer_id,
+        "removed": True,
+        "remaining_layer_count": len(remaining_layers),
+    }
 
 
 def list_fonts(*, app_factory=AfterEffects) -> dict[str, Any]:
@@ -1527,6 +1855,7 @@ __all__ = [
     "create_composition",
     "create_layer",
     "create_structure_layer",
+    "duplicate_layer",
     "evaluate_extend_script",
     "get_transform_keyframes",
     "import_file",
@@ -1539,6 +1868,7 @@ __all__ = [
     "official_dom",
     "open_project",
     "queue_composition",
+    "remove_layer",
     "save_frame_png",
     "save_project",
     "set_transform_keyframes",
