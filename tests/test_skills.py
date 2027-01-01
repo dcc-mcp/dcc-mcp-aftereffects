@@ -25,11 +25,30 @@ def load_script(name):
 
 
 def test_project_skills_use_typed_aftereffects_facade(tmp_path):
+    target = str(tmp_path / "intro.aep")
     comp = SimpleNamespace(name="Intro", width=1920, height=1080, duration=5.0)
-    project = SimpleNamespace(name="Demo", item_count=1, compositions=[comp], save=mock.Mock())
+    saved = SimpleNamespace(name="intro.aep", path=target, dirty=False, save_verified=True)
+    project = SimpleNamespace(
+        name="Demo",
+        path=None,
+        dirty=True,
+        item_count=1,
+        compositions=[comp],
+        save=mock.Mock(return_value=saved),
+    )
     app = SimpleNamespace(project=project, active_item=comp)
     cases = (
-        ("inspect_project", (), {"project_name": "Demo", "item_count": 1, "active_item": "Intro"}),
+        (
+            "inspect_project",
+            (),
+            {
+                "project_name": "Demo",
+                "path": None,
+                "dirty": True,
+                "item_count": 1,
+                "active_item": "Intro",
+            },
+        ),
         (
             "list_compositions",
             (),
@@ -40,15 +59,52 @@ def test_project_skills_use_typed_aftereffects_facade(tmp_path):
         ),
         (
             "save_project",
-            (str(tmp_path / "intro.aep"),),
-            {"path": str(tmp_path / "intro.aep"), "saved": True},
+            (target,),
+            {
+                "name": "intro.aep",
+                "path": target,
+                "requested_path": target,
+                "dirty": False,
+                "saved": True,
+                "save_verified": True,
+                "save_status": "verified",
+            },
         ),
     )
     for name, args, expected in cases:
         module = load_script(name)
         with mock.patch.object(module, "AfterEffects", return_value=app):
             assert getattr(module, name)(*args) == expected
-    project.save.assert_called_once_with(str(tmp_path / "intro.aep"))
+    project.save.assert_called_once_with(target)
+
+
+@pytest.mark.parametrize(
+    ("save_verified", "dirty", "returned_path", "expect_success", "expected_status"),
+    [
+        (True, False, "saved.aep", True, "verified"),
+        (False, True, "old.aep", False, "failed"),
+        (None, None, None, False, "unknown"),
+    ],
+)
+def test_save_project_skill_entrypoint_surfaces_verification_states(
+    tmp_path, save_verified, dirty, returned_path, expect_success, expected_status
+):
+    requested = str(tmp_path / "target.aep")
+    actual_path = str(tmp_path / returned_path) if returned_path else None
+    saved = SimpleNamespace(
+        name="target.aep", path=actual_path, dirty=dirty, save_verified=save_verified
+    )
+    project = SimpleNamespace(name="old.aep", save=mock.Mock(return_value=saved))
+    app = SimpleNamespace(project=project)
+    module = load_script("save_project")
+    with mock.patch.object(module, "AfterEffects", return_value=app):
+        result = module.main(path=requested)
+    assert result["success"] is expect_success
+    assert result["context"]["save_verified"] is save_verified
+    assert result["context"]["saved"] is (save_verified is True)
+    assert result["context"]["save_status"] == expected_status
+    assert result["context"]["path"] == actual_path
+    assert result["context"]["requested_path"] == requested
 
 
 class _MotionIntroQueue:

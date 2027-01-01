@@ -71,7 +71,7 @@ def test_probe_verifies_a_real_host_call():
     assert status.target == "default"
     assert status.identity["host"] == "after-effects"
     assert status.identity["bridge_kind"] == "cep"
-    assert status.identity["broker"]["version"] == "0.19.0"
+    assert status.identity["broker"]["version"] == "0.23.0"
 
 
 def test_probe_reports_host_call_failure_without_claiming_readiness():
@@ -85,3 +85,21 @@ def test_probe_reports_host_call_failure_without_claiming_readiness():
     assert status.ready is False
     assert status.reason == "typed After Effects runtime probe failed"
     assert status.error_type == "host_rpc_failed"
+
+
+def test_probe_rejects_missing_project_readback_or_save_methods_before_host_call():
+    from unittest.mock import Mock
+
+    for namespace, dropped in (
+        ("project", "getActive"),
+        ("project", "save"),
+        ("project", "getItems"),
+    ):
+        methods = dict(REQUIRED_METHODS)
+        methods[namespace] = tuple(m for m in methods[namespace] if m != dropped)
+        client = SimpleNamespace(capabilities=lambda m=methods: capability_payload(methods=m))
+        app_factory = Mock()
+        status = probe_aftereffects(client=client, app_factory=app_factory)
+        assert not status.ready
+        assert f"{namespace}.{dropped}" in status.reason
+        app_factory.assert_not_called()

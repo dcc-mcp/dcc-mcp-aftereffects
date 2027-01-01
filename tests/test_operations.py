@@ -15,10 +15,12 @@ from dcc_mcp_aftereffects.operations import (
     evaluate_extend_script,
     inspect_composition,
     inspect_layer,
+    inspect_project,
     inspect_render_queue,
     list_project_items,
     official_dom,
     queue_composition,
+    save_project,
     update_layer,
 )
 from dcc_mcp_aftereffects.runtime import REQUIRED_METHODS
@@ -812,3 +814,151 @@ def test_mutation_and_render_tools_inherit_composition_resolution():
     queued = queue_composition(app_factory=app_factory)
     assert queued["resolved_via"] == "active_item"
     composition.add_to_render_queue.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("path", "dirty", "expected_path", "expected_dirty"),
+    [
+        (None, True, None, True),
+        ("C:/proj/demo.aep", False, "C:/proj/demo.aep", False),
+        ("", None, None, None),
+    ],
+)
+def test_inspect_project_exposes_path_and_dirty_without_guessing(
+    path, dirty, expected_path, expected_dirty
+):
+    project = SimpleNamespace(name="demo.aep", path=path, dirty=dirty, item_count=3)
+    app = SimpleNamespace(version="25.6.4", project=project, active_item=None, selected_items=[])
+    result = inspect_project(app_factory=lambda: app)
+    assert result["project_name"] == "demo.aep"
+    assert result["path"] == expected_path
+    assert result["dirty"] is expected_dirty
+    assert result["item_count"] == 3
+
+
+@pytest.mark.parametrize(
+    ("saved_payload", "expected_saved", "expected_verified", "expected_status", "expected_path"),
+    [
+        (
+            SimpleNamespace(
+                name="out.aep", path="C:/proj/out.aep", dirty=False, save_verified=True
+            ),
+            True,
+            True,
+            "verified",
+            "C:/proj/out.aep",
+        ),
+        (
+            SimpleNamespace(
+                name="out.aep", path="C:/proj/old.aep", dirty=True, save_verified=False
+            ),
+            False,
+            False,
+            "failed",
+            "C:/proj/old.aep",
+        ),
+        (
+            SimpleNamespace(name="out.aep", path=None, dirty=None, save_verified=None),
+            False,
+            None,
+            "unknown",
+            None,
+        ),
+    ],
+)
+def test_save_project_reports_fresh_save_verification_states(
+    saved_payload, expected_saved, expected_verified, expected_status, expected_path
+):
+    project = SimpleNamespace(name="old.aep", save=mock.Mock(return_value=saved_payload))
+    app = SimpleNamespace(project=project)
+    result = save_project("C:/proj/out.aep", app_factory=lambda: app)
+    assert result["saved"] is expected_saved
+    assert result["save_verified"] is expected_verified
+    assert result["save_status"] == expected_status
+    assert result["path"] == expected_path
+    assert result["dirty"] is saved_payload.dirty
+    project.save.assert_called_once_with(str(__import__("pathlib").Path("C:/proj/out.aep")))
+
+
+def test_list_project_items_exposes_native_file_path_and_missing_footage():
+    linked = item(
+        id=2,
+        name="clip.mov",
+        item_type="footage",
+        file_path="C:/nonexistent/linked.mov",
+        missing_footage=False,
+    )
+    missing = item(
+        id=3,
+        name="lost.mov",
+        item_type="footage",
+        file_path="C:/nonexistent/lost.mov",
+        missing_footage=True,
+    )
+    unknown = item(
+        id=4,
+        name="folder",
+        item_type="folder",
+        file_path="",
+        missing_footage=None,
+    )
+    project = SimpleNamespace(
+        items=[linked, missing, unknown],
+        compositions=[],
+        footage_items=[linked, missing],
+        folders=[unknown],
+        selected_items=[],
+    )
+    app = SimpleNamespace(project=project)
+    result = list_project_items(app_factory=lambda: app)
+    assert result["count"] == 3
+    by_id = {entry["id"]: entry for entry in result["items"]}
+    assert by_id[2]["file_path"] == "C:/nonexistent/linked.mov"
+    assert by_id[2]["missing_footage"] is False
+    assert by_id[3]["file_path"] == "C:/nonexistent/lost.mov"
+    assert by_id[3]["missing_footage"] is True
+    assert by_id[4]["file_path"] is None
+    assert by_id[4]["missing_footage"] is None
+
+
+def test_project_operations_check_capabilities_via_real_sdk(monkeypatch):
+    from adobe.after_effects import AfterEffects
+    from adobe.core.errors import CapabilityError
+
+    class OldBroker:
+        def __init__(self, methods):
+            self._methods = methods
+            self.calls = []
+
+        def capabilities(self):
+            return [
+                {
+                    "capabilities": {
+                        "host": "after-effects",
+                        "namespaces": list(self._methods),
+                        "methods": self._methods,
+                    }
+                }
+            ]
+
+        def call(self, host, namespace, method, *, args, **kwargs):
+            self.calls.append((namespace, method, args))
+            raise AssertionError(f"unexpected RPC {namespace}.{method}")
+
+    old_save = OldBroker({"project": ["getActive"]})
+    monkeypatch.setattr("adobe.after_effects.session.BrokerClient", lambda **kw: old_save)
+    with pytest.raises(CapabilityError, match="save"):
+        save_project("C:/proj/out.aep", app_factory=AfterEffects)
+    assert old_save.calls == []
+
+    old_items = OldBroker({"project": ["getActive"]})
+    monkeypatch.setattr("adobe.after_effects.session.BrokerClient", lambda **kw: old_items)
+    with pytest.raises(CapabilityError, match="getItems"):
+        list_project_items(app_factory=AfterEffects)
+    assert old_items.calls == []
+
+    old_inspect = OldBroker({"app": ["getVersion"], "project": ["getActive"]})
+    monkeypatch.setattr("adobe.after_effects.session.BrokerClient", lambda **kw: old_inspect)
+    with pytest.raises(CapabilityError, match="getActiveItem"):
+        inspect_project(app_factory=AfterEffects)
+    assert old_inspect.calls == []
