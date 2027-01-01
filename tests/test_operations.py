@@ -455,6 +455,37 @@ def test_update_layer_composite_edit_with_valid_move_before_runs_in_order():
         ("opacity", [{"time": 0, "value": None}], "finite number"),
         ("position", [{"time": 0, "value": 50}], "2- or 3-element"),
         ("position", [{"time": 0, "value": [10]}], "2- or 3-element"),
+        (
+            "scale",
+            [
+                {
+                    "time": 0,
+                    "inEase": [{"influence": 50}, {"influence": 50}],
+                    "outEase": [{"influence": 50}, {"influence": 50}, {"influence": 50}],
+                }
+            ],
+            "Conflicting ease array dimensions",
+        ),
+        (
+            "ADBE Scale",
+            [
+                {"time": 0, "in_ease": [{"influence": 50}, {"influence": 50}]},
+                {
+                    "time": 1,
+                    "outEase": None,
+                    "out_ease": [{"influence": 50}, {"influence": 50}, {"influence": 50}],
+                },
+            ],
+            "Conflicting ease array dimensions",
+        ),
+        (
+            "ADBE Custom",
+            [
+                {"time": 0, "inEase": [{"influence": 50}]},
+                {"time": 1, "outEase": [{"influence": 50}, {"influence": 50}]},
+            ],
+            "Conflicting ease array dimensions",
+        ),
     ],
 )
 def test_update_layer_rejects_invalid_keyframe_entries_before_host_access(
@@ -497,6 +528,59 @@ def test_update_layer_rejects_invalid_keyframe_entries_before_host_access(
                         {"speed": 1, "influence": 70},
                     ],
                 }
+            ],
+        ),
+        (
+            "scale",
+            [
+                {
+                    "time": 0,
+                    "inEase": [{"influence": 40}, {"influence": 50}],
+                    "outEase": [{"influence": 60}, {"influence": 70}],
+                },
+                {"time": 1, "in_ease": [{"influence": 45}, {"influence": 55}]},
+            ],
+        ),
+        (
+            "scale",
+            [
+                {
+                    "time": 0,
+                    "inEase": [{"influence": 40}, {"influence": 50}, {"influence": 60}],
+                },
+                {
+                    "time": 1,
+                    "outEase": [{"influence": 45}, {"influence": 55}, {"influence": 65}],
+                },
+            ],
+        ),
+        (
+            "scale",
+            [
+                {"time": 0, "inEase": {"influence": 50}},
+                {"time": 1, "outEase": [{"influence": 40}, {"influence": 60}]},
+            ],
+        ),
+        (
+            "scale",
+            [
+                {"time": 0, "inEase": [{"influence": 40}, {"influence": 60}]},
+                {"time": 1, "outEase": {"influence": 50}},
+            ],
+        ),
+        (
+            "ADBE Scale",
+            [
+                {
+                    "time": 0,
+                    "inEase": [{"influence": 40}, {"influence": 50}],
+                    "in_ease": [{"influence": 1}, {"influence": 2}, {"influence": 3}],
+                },
+                {
+                    "time": 1,
+                    "outEase": {"influence": 50},
+                    "out_ease": [{"influence": 1}, {"influence": 2}, {"influence": 3}],
+                },
             ],
         ),
     ],

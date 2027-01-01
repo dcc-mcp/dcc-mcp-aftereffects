@@ -580,6 +580,7 @@ def _first_defined(entry: dict[str, Any], camel: str, snake: str | None = None) 
 
 
 def _validate_update_layer_keyframes(property_name: str, keyframes: list[dict[str, Any]]) -> None:
+    ease_array_len: int | None = None
     for index, entry in enumerate(keyframes):
         if not isinstance(entry, dict):
             raise ValueError("Each keyframe must be an object")
@@ -627,6 +628,13 @@ def _validate_update_layer_keyframes(property_name: str, keyframes: list[dict[st
                 if len(raw_ease) not in valid_counts:
                     raise ValueError(
                         f"Invalid keyframes[{index}].{field} dimensions for {property_name}"
+                    )
+                if ease_array_len is None:
+                    ease_array_len = len(raw_ease)
+                elif len(raw_ease) != ease_array_len:
+                    raise ValueError(
+                        f"Conflicting ease array dimensions at keyframes[{index}].{field}: "
+                        f"expected {ease_array_len}, got {len(raw_ease)}"
                     )
                 ease_entries = raw_ease
             else:

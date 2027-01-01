@@ -258,9 +258,35 @@ def test_curve_keyframes_run_in_order_when_capability_present(broker):
         {"composition": 17, "layer": 42, "property_name": "opacity", "keyframes": [{}]},
         {"composition": 17, "layer": True, "property_name": "opacity", "keyframes": []},
         {"composition": 17, "layer": [42], "property_name": "opacity", "keyframes": []},
+        {
+            "composition": 17,
+            "layer": 42,
+            "property_name": "scale",
+            "keyframes": [
+                {
+                    "time": 0,
+                    "inEase": [{"influence": 50}, {"influence": 50}],
+                    "outEase": [{"influence": 50}, {"influence": 50}, {"influence": 50}],
+                }
+            ],
+        },
+        {
+            "composition": 17,
+            "layer": 42,
+            "property_name": "ADBE Scale",
+            "keyframes": [
+                {"time": 0, "in_ease": [{"influence": 50}, {"influence": 50}]},
+                {
+                    "time": 1,
+                    "outEase": None,
+                    "out_ease": [{"influence": 50}, {"influence": 50}, {"influence": 50}],
+                },
+            ],
+        },
     ],
 )
 def test_preflight_rejections_emit_zero_mutation_rpcs_via_sdk_broker(broker, kwargs):
     with pytest.raises(ValueError):
         update_layer(text="NEW", rotation=12, **kwargs)
+    assert not broker.calls
     assert not broker.writes
