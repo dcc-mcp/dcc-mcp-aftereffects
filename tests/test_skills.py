@@ -3,6 +3,7 @@ import importlib.util
 import os
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Optional
 from unittest import mock
 
 import pytest
@@ -250,7 +251,7 @@ def test_save_project_skill_preflight_failures_are_deterministic_zero_write(
     assert all(method != "save" for _ns, method, _args in calls)
 
 
-def _skill_raw_http_response(body: bytes, *, content_length: int | None = None):
+def _skill_raw_http_response(body: bytes, *, content_length: Optional[int] = None):
     import http.client
     import io
 

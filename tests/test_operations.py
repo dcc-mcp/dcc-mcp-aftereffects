@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from typing import Optional
 from unittest import mock
 
 import pytest
@@ -1039,7 +1040,7 @@ def test_save_project_preflight_no_active_project_fails_without_save_call(tmp_pa
     assert [(ns, m) for ns, m, _ in broker.calls] == [("project", "getActive")]
 
 
-def _raw_http_response(body: bytes, *, content_length: int | None = None):
+def _raw_http_response(body: bytes, *, content_length: Optional[int] = None):
     import http.client
     import io
 
