@@ -55,7 +55,13 @@ class Broker:
             assert method == "getCompositions"
             return [{"id": 17, "index": 1, "name": "Main"}]
         if namespace == "layer":
-            assert method in ("getById", "setTransform", "setKeyframes", "moveToEnd")
+            assert method in (
+                "getById",
+                "setTransform",
+                "setKeyframes",
+                "setKeyframesWithOptions",
+                "moveToEnd",
+            )
             return self.layer
         assert namespace == "text"
         if method == "setSourceTextStyle":
@@ -177,4 +183,84 @@ def test_native_style_refusal_does_not_apply_later_operations(broker):
 def test_style_properties_cannot_inject_text_or_rpc_controls(broker, key, value):
     with pytest.raises(ValueError, match="style fields"):
         update_layer(17, 42, text_properties={"fontSize": 42, key: value}, rotation=30)
+    assert not broker.writes
+
+
+@pytest.mark.parametrize(
+    "keyframes",
+    [
+        [{"time": 0, "value": 50, "outInterpolation": "HOLD"}],
+        [{"time": 0, "value": 50, "in_interpolation": "BEZIER"}],
+        [{"time": 0, "inEase": {"influence": 50}}],
+        [{"time": 0, "out_ease": {"influence": 50}}],
+        [{"time": 0, "inInterpolation": None, "in_interpolation": "HOLD"}],
+    ],
+)
+def test_curve_capability_check_precedes_all_writes(broker, keyframes):
+    broker.methods["layer"] = ["getById", "setTransform", "setKeyframes"]
+    with pytest.raises(CapabilityError, match="setKeyframesWithOptions"):
+        update_layer(
+            17,
+            42,
+            text="NEW",
+            rotation=12,
+            property_name="opacity",
+            keyframes=keyframes,
+        )
+    assert not broker.writes
+
+
+@pytest.mark.parametrize(
+    "keyframes",
+    [
+        [{"time": 0, "value": 50, "index": 1}],
+        [{"time": 0, "value": 50, "outInterpolation": None}],
+        [],
+    ],
+)
+def test_value_only_and_empty_keyframes_keep_legacy_path_without_curve_capability(
+    broker, keyframes
+):
+    broker.methods["layer"] = ["getById", "setTransform", "setKeyframes"]
+    result = update_layer(
+        17,
+        42,
+        text="NEW",
+        rotation=12,
+        property_name="opacity",
+        keyframes=keyframes,
+    )
+    assert result["updated"] is True
+    assert [m for _, m, _ in broker.writes] == ["setSourceText", "setTransform", "setKeyframes"]
+
+
+def test_curve_keyframes_run_in_order_when_capability_present(broker):
+    broker.methods["layer"] = ["setKeyframesWithOptions"]
+    result = update_layer(
+        17,
+        42,
+        text="NEW",
+        rotation=12,
+        property_name="opacity",
+        keyframes=[{"time": 0, "value": 50, "outInterpolation": "HOLD"}],
+    )
+    assert result["updated"] is True
+    assert [m for _, m, _ in broker.writes] == [
+        "setSourceText",
+        "setTransform",
+        "setKeyframesWithOptions",
+    ]
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"composition": 17, "layer": 42, "property_name": "opacity", "keyframes": [{}]},
+        {"composition": 17, "layer": True, "property_name": "opacity", "keyframes": []},
+        {"composition": 17, "layer": [42], "property_name": "opacity", "keyframes": []},
+    ],
+)
+def test_preflight_rejections_emit_zero_mutation_rpcs_via_sdk_broker(broker, kwargs):
+    with pytest.raises(ValueError):
+        update_layer(text="NEW", rotation=12, **kwargs)
     assert not broker.writes

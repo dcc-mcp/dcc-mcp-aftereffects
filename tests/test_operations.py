@@ -409,6 +409,154 @@ def test_update_layer_composite_edit_with_valid_move_before_runs_in_order():
     assert call_order == ["text", "transform", "keyframes", ("move_before", 11)]
 
 
+@pytest.mark.parametrize(
+    ("property_name", "keyframes", "match"),
+    [
+        ("opacity", [{}], r"keyframes\[0\]\.time is required"),
+        ("opacity", [{"time": 0, "value": 10}, {}], r"keyframes\[1\]\.time is required"),
+        ("opacity", [{"time": True, "value": 10}], "finite number"),
+        ("opacity", [{"time": "0", "value": 10}], "finite number"),
+        ("opacity", [{"time": float("nan"), "value": 10}], "finite number"),
+        (
+            "opacity",
+            [{"time": 0, "value": 10, "interpolation": "bogus"}],
+            "LINEAR, BEZIER, or HOLD",
+        ),
+        (
+            "opacity",
+            [{"time": 0, "value": 10, "outInterpolation": "step"}],
+            "LINEAR, BEZIER, or HOLD",
+        ),
+        ("opacity", [{"time": 0, "value": 10, "in_interpolation": 123}], "LINEAR, BEZIER, or HOLD"),
+        (
+            "opacity",
+            [{"time": 0, "value": 10, "inInterpolation": "bogus", "in_interpolation": "HOLD"}],
+            "LINEAR, BEZIER, or HOLD",
+        ),
+        (
+            "opacity",
+            [{"time": 0, "value": 10, "inInterpolation": None, "in_interpolation": "bogus"}],
+            "LINEAR, BEZIER, or HOLD",
+        ),
+        ("opacity", [{"time": 0, "inEase": {"influence": 0}}], "0.1 and 100"),
+        ("opacity", [{"time": 0, "inEase": {"influence": -5}}], "0.1 and 100"),
+        ("opacity", [{"time": 0, "out_ease": {"influence": 101}}], "0.1 and 100"),
+        ("opacity", [{"time": 0, "inEase": {"influence": 50, "speed": "fast"}}], "finite number"),
+        ("opacity", [{"time": 0, "inEase": {"influence": 50, "speed": None}}], "finite number"),
+        ("opacity", [{"time": 0, "inEase": {}}], "influence is required"),
+        ("opacity", [{"time": 0, "inEase": "bad"}], "ease object"),
+        ("opacity", [{"time": 0, "inEase": []}], "dimensions"),
+        (
+            "opacity",
+            [{"time": 0, "inEase": [{"influence": 50}, {"influence": 50}]}],
+            "dimensions",
+        ),
+        ("opacity", [{"time": 0, "value": [10, 20]}], "finite number"),
+        ("opacity", [{"time": 0, "value": None}], "finite number"),
+        ("position", [{"time": 0, "value": 50}], "2- or 3-element"),
+        ("position", [{"time": 0, "value": [10]}], "2- or 3-element"),
+    ],
+)
+def test_update_layer_rejects_invalid_keyframe_entries_before_host_access(
+    property_name, keyframes, match
+):
+    app_factory = mock.Mock()
+    with pytest.raises(ValueError, match=match):
+        update_layer(
+            1,
+            13,
+            text="NEW",
+            rotation=12,
+            property_name=property_name,
+            keyframes=keyframes,
+            app_factory=app_factory,
+        )
+    app_factory.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("property_name", "keyframes"),
+    [
+        ("opacity", [{"time": 0, "value": 50, "interpolation": "hold"}]),
+        ("opacity", [{"time": 0, "value": 50, "inInterpolation": "Bezier"}]),
+        ("opacity", [{"time": 0, "inInterpolation": None, "in_interpolation": "HOLD"}]),
+        ("opacity", [{"time": 0, "inInterpolation": "HOLD", "in_interpolation": "bogus"}]),
+        ("opacity", [{"time": 0, "value": 50, "index": 1}, {"time": 0, "value": 60}]),
+        ("opacity", []),
+        ("opacity", [{"time": 0}]),
+        ("ADBE Rotate X", [{"time": 0, "value": 45, "inEase": {"influence": 60}}]),
+        (
+            "scale",
+            [
+                {
+                    "time": 0,
+                    "value": (100, 100, 100),
+                    "inEase": [
+                        {"speed": 0, "influence": 33},
+                        {"influence": 50},
+                        {"speed": 1, "influence": 70},
+                    ],
+                }
+            ],
+        ),
+    ],
+)
+def test_update_layer_preserves_legacy_valid_keyframe_shapes(property_name, keyframes):
+    text_layer = layer(id=13)
+    text_layer.set_keyframes = mock.Mock(return_value=text_layer)
+    composition = item(layers=[text_layer], get_layer_by_id=mock.Mock(return_value=text_layer))
+    app = SimpleNamespace(
+        project=SimpleNamespace(compositions=[composition]),
+        require_method=mock.Mock(),
+    )
+    result = update_layer(
+        1,
+        13,
+        property_name=property_name,
+        keyframes=keyframes,
+        app_factory=lambda: app,
+    )
+    assert result["updated"] is True
+    text_layer.set_keyframes.assert_called_once_with(property_name, keyframes)
+
+
+@pytest.mark.parametrize("bad_selector", [True, False, [43], {"id": 43}, 1.5])
+@pytest.mark.parametrize("target", ["composition", "layer", "relative_to"])
+def test_update_layer_rejects_invalid_selector_types_before_host_access(bad_selector, target):
+    app_factory = mock.Mock()
+    kwargs = {
+        "composition": 1,
+        "layer": 13,
+        "text": "NEW",
+        "rotation": 12,
+    }
+    if target == "relative_to":
+        kwargs["move"] = "before"
+        kwargs["relative_to"] = bad_selector
+    else:
+        kwargs[target] = bad_selector
+    with pytest.raises(ValueError, match=target):
+        update_layer(app_factory=app_factory, **kwargs)
+    app_factory.assert_not_called()
+
+
+@pytest.mark.parametrize("selector", [13, "13", "Title", None])
+def test_update_layer_allows_valid_layer_selector_types(selector):
+    target_layer = layer(id=13, name="Title", selected=True)
+    target_layer.set_transform = mock.Mock(return_value=target_layer)
+    composition = item(
+        layers=[target_layer],
+        selected_layers=[target_layer],
+        get_layer_by_id=mock.Mock(return_value=target_layer if selector in (13, "13") else None),
+    )
+    app_factory = mock.Mock(
+        return_value=SimpleNamespace(project=SimpleNamespace(compositions=[composition]))
+    )
+    result = update_layer(1, selector, rotation=15, app_factory=app_factory)
+    assert result["updated"] is True
+    target_layer.set_transform.assert_called_once()
+
+
 def test_render_queue_tools_cover_queue_control_items_and_output_modules(tmp_path):
     module = output_module()
     module.set_output_path = mock.Mock(return_value=module)

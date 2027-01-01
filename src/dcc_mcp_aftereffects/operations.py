@@ -531,8 +531,126 @@ def list_fonts(*, app_factory=AfterEffects) -> dict[str, Any]:
     return app_factory().fonts
 
 
+_KEYFRAME_CURVE_FIELDS = (
+    "interpolation",
+    "inInterpolation",
+    "in_interpolation",
+    "outInterpolation",
+    "out_interpolation",
+    "inEase",
+    "in_ease",
+    "outEase",
+    "out_ease",
+)
+_KEYFRAME_SCALAR_PROPERTIES = frozenset({"rotation", "ADBE Rotate Z", "opacity", "ADBE Opacity"})
+_KEYFRAME_VECTOR_PROPERTIES = frozenset(
+    {"position", "ADBE Position", "scale", "ADBE Scale", "anchor_point", "ADBE Anchor Point"}
+)
+_KEYFRAME_SINGLE_EASE_PROPERTIES = frozenset(
+    {
+        "rotation",
+        "ADBE Rotate Z",
+        "opacity",
+        "ADBE Opacity",
+        "position",
+        "ADBE Position",
+        "anchor_point",
+        "ADBE Anchor Point",
+    }
+)
+_KEYFRAME_INTERPOLATIONS = frozenset({"LINEAR", "BEZIER", "HOLD"})
+
+
+def _validate_layer_selector(selector: Any, field: str) -> None:
+    if selector is None:
+        return
+    if isinstance(selector, bool) or not isinstance(selector, (int, str)):
+        raise ValueError(f"{field} must be an integer ID/index or exact name string")
+
+
+def _first_defined(entry: dict[str, Any], camel: str, snake: str | None = None) -> Any:
+    value = entry.get(camel)
+    if value is not None:
+        return value
+    if snake is not None:
+        snake_value = entry.get(snake)
+        if snake_value is not None:
+            return snake_value
+    return None
+
+
+def _validate_update_layer_keyframes(property_name: str, keyframes: list[dict[str, Any]]) -> None:
+    for index, entry in enumerate(keyframes):
+        if not isinstance(entry, dict):
+            raise ValueError("Each keyframe must be an object")
+        if "time" not in entry:
+            raise ValueError(f"keyframes[{index}].time is required")
+        _finite_number(entry["time"], f"keyframes[{index}].time")
+        if "value" in entry:
+            value = entry["value"]
+            if property_name in _KEYFRAME_SCALAR_PROPERTIES:
+                _finite_number(value, f"keyframes[{index}].value")
+            elif property_name in _KEYFRAME_VECTOR_PROPERTIES:
+                if not isinstance(value, (list, tuple)) or len(value) not in (2, 3):
+                    raise ValueError(
+                        f"keyframes[{index}].value must be a 2- or 3-element numeric sequence"
+                    )
+                for component in value:
+                    _finite_number(component, f"keyframes[{index}].value")
+        interp_checks = (
+            ("interpolation", entry.get("interpolation")),
+            ("inInterpolation", _first_defined(entry, "inInterpolation", "in_interpolation")),
+            ("outInterpolation", _first_defined(entry, "outInterpolation", "out_interpolation")),
+        )
+        for field, raw_interp in interp_checks:
+            if raw_interp is not None:
+                if (
+                    not isinstance(raw_interp, str)
+                    or raw_interp.upper() not in _KEYFRAME_INTERPOLATIONS
+                ):
+                    raise ValueError(
+                        f"Invalid keyframes[{index}].{field}: expected LINEAR, BEZIER, or HOLD"
+                    )
+        ease_checks = (
+            ("inEase", _first_defined(entry, "inEase", "in_ease")),
+            ("outEase", _first_defined(entry, "outEase", "out_ease")),
+        )
+        for field, raw_ease in ease_checks:
+            if raw_ease is None:
+                continue
+            if isinstance(raw_ease, dict):
+                ease_entries = [raw_ease]
+            elif isinstance(raw_ease, list):
+                valid_counts = (
+                    (1,) if property_name in _KEYFRAME_SINGLE_EASE_PROPERTIES else (1, 2, 3)
+                )
+                if len(raw_ease) not in valid_counts:
+                    raise ValueError(
+                        f"Invalid keyframes[{index}].{field} dimensions for {property_name}"
+                    )
+                ease_entries = raw_ease
+            else:
+                raise ValueError(
+                    f"keyframes[{index}].{field} must be an ease object or array of ease objects"
+                )
+            for spec in ease_entries:
+                if not isinstance(spec, dict):
+                    raise ValueError(f"keyframes[{index}].{field} entries must be ease objects")
+                if "speed" in spec:
+                    _finite_number(spec["speed"], f"keyframes[{index}].{field}.speed")
+                if "influence" not in spec:
+                    raise ValueError(f"keyframes[{index}].{field}.influence is required")
+                _finite_number(spec["influence"], f"keyframes[{index}].{field}.influence")
+                if not 0.1 <= spec["influence"] <= 100:
+                    raise ValueError(
+                        f"keyframes[{index}].{field}.influence must be between 0.1 and 100"
+                    )
+
+
 def _validate_update_layer_inputs(
     *,
+    composition: Any,
+    layer: Any,
     text: str | None,
     text_properties: dict[str, Any] | None,
     position: list[float] | None,
@@ -545,6 +663,9 @@ def _validate_update_layer_inputs(
     move: str | None,
     relative_to: Any,
 ) -> None:
+    _validate_layer_selector(composition, "composition")
+    _validate_layer_selector(layer, "layer")
+    _validate_layer_selector(relative_to, "relative_to")
     if text is not None and not isinstance(text, str):
         raise ValueError("text must be a string")
     if text_properties is not None:
@@ -572,8 +693,7 @@ def _validate_update_layer_inputs(
             raise ValueError("property_name must be a non-empty string")
         if not isinstance(keyframes, list):
             raise ValueError("keyframes must be a list")
-        if any(not isinstance(item, dict) for item in keyframes):
-            raise ValueError("Each keyframe must be an object")
+        _validate_update_layer_keyframes(property_name, keyframes)
     if move is not None and move not in {"beginning", "end", "before", "after"}:
         raise ValueError(f"Unsupported layer move: {move}")
     if move in {"before", "after"} and relative_to is None:
@@ -600,6 +720,8 @@ def update_layer(
     app_factory=AfterEffects,
 ) -> dict[str, Any]:
     _validate_update_layer_inputs(
+        composition=composition,
+        layer=layer,
         text=text,
         text_properties=text_properties,
         position=position,
@@ -613,6 +735,10 @@ def update_layer(
         relative_to=relative_to,
     )
     app = app_factory()
+    if keyframes and any(
+        entry.get(field) is not None for entry in keyframes for field in _KEYFRAME_CURVE_FIELDS
+    ):
+        app.require_method("layer", "setKeyframesWithOptions")
     comp, composition_resolved_via = _resolve_composition(app, composition)
     value, layer_resolved_via = _resolve_layer(comp, layer)
     move_target = _layer(comp, relative_to) if move in {"before", "after"} else None
