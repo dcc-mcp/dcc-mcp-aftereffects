@@ -359,7 +359,9 @@ def test_update_layer_projected_timing_and_missing_host_timing_preflight(tmp_pat
     assert not _all_layer_writes(app_bad_host)
 
 
-@pytest.mark.parametrize("locked_state", [True, None, "missing"])
+@pytest.mark.parametrize(
+    "locked_state", [True, None, "missing", "false", "False", 0, 0.0, 1, "true"]
+)
 def test_update_layer_locked_or_unknown_refuses_other_changes_unless_unlocked_together(
     tmp_path, locked_state
 ):
@@ -695,7 +697,9 @@ def test_remove_last_layer_succeeds_only_with_zero_count_and_empty_list(tmp_path
     }
 
 
-@pytest.mark.parametrize("locked_state", [True, None, "missing"])
+@pytest.mark.parametrize(
+    "locked_state", [True, None, "missing", "false", "False", 0, 0.0, 1, "true"]
+)
 def test_remove_layer_refuses_locked_or_unknown_lock_zero_write(tmp_path, locked_state):
     project_path = str(tmp_path / "shot.aep")
     layer_payload = dict(LAYER)
@@ -716,6 +720,23 @@ def test_remove_layer_refuses_locked_or_unknown_lock_zero_write(tmp_path, locked
     assert not _all_layer_writes(app)
 
 
+@pytest.mark.parametrize("bad_count", [True, False, "2", 2.0, 2.9, -1, None])
+def test_remove_layer_rejects_non_int_raw_num_layers_before_write(tmp_path, bad_count):
+    project_path = str(tmp_path / "shot.aep")
+    client = Mock(target="default")
+    client.capabilities.return_value = capability_payload(methods={"layer": ["remove"]})
+    client.call.side_effect = [
+        {"name": "shot.aep", "path": project_path},
+        [{**COMP, "numLayers": bad_count}],
+        LAYER,
+        [LAYER, PARENT],
+    ]
+    app = AfterEffects(client=client)
+    with pytest.raises(HostScriptError, match="layer count"):
+        remove_layer(7, 31, expected_project_path=project_path, app_factory=lambda: app)
+    assert not _all_layer_writes(app)
+
+
 @pytest.mark.parametrize(
     ("remove_result", "fresh_count", "remaining"),
     [
@@ -725,6 +746,12 @@ def test_remove_layer_refuses_locked_or_unknown_lock_zero_write(tmp_path, locked
         (1, None, None),
         (None, None, None),
         (True, 2, None),
+        (True, True, None),
+        (True, False, None),
+        (True, "1", None),
+        (True, 1.0, None),
+        (True, 1.9, None),
+        (True, -1, None),
         (True, None, None),
         (True, 1, None),
         (True, 1, [LAYER]),
@@ -770,11 +797,14 @@ def test_remove_layer_failure_paths_never_report_success(
         ("update", "updateLayer", "write_null"),
         ("update", "updateLayer", "readback_true"),
         ("update", "updateLayer", "readback_bad_in_point"),
+        ("update", "updateLayer", "readback_overflow"),
         ("duplicate", "duplicate", "write_null"),
         ("duplicate", "duplicate", "readback_true"),
         ("duplicate", "duplicate", "readback_bad_index"),
+        ("duplicate", "duplicate", "readback_overflow"),
         ("remove", "remove", "readback_getlayers_null"),
         ("remove", "remove", "readback_getlayers_scalar"),
+        ("remove", "remove", "readback_overflow"),
     ],
 )
 def test_m1b_post_dispatch_corrupt_payloads_stay_non_retryable(
@@ -787,6 +817,7 @@ def test_m1b_post_dispatch_corrupt_payloads_stay_non_retryable(
     copy_layer = {**LAYER, "id": 62, "index": 1}
     get_by_id_calls = 0
     get_layers_calls = 0
+    huge_int = "1" + ("0" * 400)
 
     def handle(namespace, req_method, args):
         nonlocal get_by_id_calls, get_layers_calls
@@ -811,6 +842,13 @@ def test_m1b_post_dispatch_corrupt_payloads_stay_non_retryable(
                 )
             elif corrupt_stage == "readback_bad_index":
                 body = json.dumps({"result": {**copy_layer, "index": "bad"}}).encode("utf-8")
+            elif corrupt_stage == "readback_overflow":
+                base = copy_layer if operation_name == "duplicate" else {**LAYER, "enabled": False}
+                body = (
+                    json.dumps({"result": base})
+                    .encode("utf-8")
+                    .replace(b'"inPoint": 0.0', f'"inPoint": {huge_int}'.encode("ascii"))
+                )
             else:
                 body = json.dumps({"result": copy_layer}).encode("utf-8")
             return _raw_http_response(body, content_length=len(body))
@@ -820,6 +858,8 @@ def test_m1b_post_dispatch_corrupt_payloads_stay_non_retryable(
                 body = json.dumps({"result": [LAYER, PARENT]}).encode("utf-8")
             elif corrupt_stage == "readback_getlayers_null":
                 body = b'{"result": [null]}'
+            elif corrupt_stage == "readback_overflow":
+                raise OverflowError("simulated overflow during post-remove readback")
             else:
                 body = b'{"result": [true]}'
             return _raw_http_response(body, content_length=len(body))

@@ -950,6 +950,12 @@ def test_m1b_skill_post_dispatch_http_truncation_forbids_blind_retry(
             "readback_bad_in_point",
         ),
         (
+            "aftereffects-layers/scripts/update_layer_structure.py",
+            "updateLayer",
+            {"composition_id": 7, "layer_id": 31, "enabled": False},
+            "readback_overflow",
+        ),
+        (
             "aftereffects-layers/scripts/duplicate_layer.py",
             "duplicate",
             {"composition_id": 7, "layer_id": 31},
@@ -962,10 +968,22 @@ def test_m1b_skill_post_dispatch_http_truncation_forbids_blind_retry(
             "readback_bad_index",
         ),
         (
+            "aftereffects-layers/scripts/duplicate_layer.py",
+            "duplicate",
+            {"composition_id": 7, "layer_id": 31},
+            "readback_overflow",
+        ),
+        (
             "aftereffects-layers/scripts/remove_layer.py",
             "remove",
             {"composition_id": 7, "layer_id": 31},
             "readback_getlayers_null",
+        ),
+        (
+            "aftereffects-layers/scripts/remove_layer.py",
+            "remove",
+            {"composition_id": 7, "layer_id": 31},
+            "readback_overflow",
         ),
     ],
 )
@@ -985,11 +1003,13 @@ def test_m1b_skill_corrupt_post_write_response_preserves_context(
         "layerType": "shapelayer",
         "enabled": True,
         "locked": False,
+        "inPoint": 0.0,
     }
     copy_layer = {**layer, "id": 62, "index": 1}
     calls = []
     get_by_id_calls = 0
     get_layers_calls = 0
+    huge_int = "1" + ("0" * 400)
 
     def fake_urlopen(request, timeout=None):
         nonlocal get_by_id_calls, get_layers_calls
@@ -1030,16 +1050,24 @@ def test_m1b_skill_corrupt_post_write_response_preserves_context(
                 body = json.dumps({"result": {**layer, "enabled": False, "inPoint": "bad"}}).encode(
                     "utf-8"
                 )
+            elif corrupt_stage == "readback_overflow":
+                base = copy_layer if method == "duplicate" else {**layer, "enabled": False}
+                body = (
+                    json.dumps({"result": base})
+                    .encode("utf-8")
+                    .replace(b'"inPoint": 0.0', f'"inPoint": {huge_int}'.encode("ascii"))
+                )
             else:
                 body = json.dumps({"result": {**copy_layer, "index": "bad"}}).encode("utf-8")
             return _skill_raw_http_response(body, content_length=len(body))
         if key == ("layer", "getLayers"):
             get_layers_calls += 1
-            body = (
-                json.dumps({"result": [layer]}).encode("utf-8")
-                if get_layers_calls == 1
-                else b'{"result": [null]}'
-            )
+            if get_layers_calls == 1:
+                body = json.dumps({"result": [layer]}).encode("utf-8")
+            elif corrupt_stage == "readback_overflow":
+                raise OverflowError("simulated overflow during post-remove readback")
+            else:
+                body = b'{"result": [null]}'
             return _skill_raw_http_response(body, content_length=len(body))
         if key == ("layer", method):
             if corrupt_stage == "write_null":
@@ -1062,11 +1090,202 @@ def test_m1b_skill_corrupt_post_write_response_preserves_context(
     assert [m for ns, m in calls if m == method] == [method]
     assert result["success"] is False
     assert result["context"]["write_dispatched"] is True
+    assert result["context"]["composition_id"] == 7
     assert result["context"]["adobepy"]["retryable"] is False
     assert "do not retry" in result["prompt"].lower()
     assert "try again" not in result["prompt"].lower()
     if method == "duplicate":
+        assert result["context"]["source_layer_id"] == 31
         assert result["context"]["previous_layer_ids"] == [31]
+    else:
+        assert result["context"]["layer_id"] == 31
+
+
+@pytest.mark.parametrize(
+    ("rel_path", "method", "kwargs", "raw_locked"),
+    [
+        (
+            "aftereffects-layers/scripts/update_layer_structure.py",
+            "updateLayer",
+            {"composition_id": 7, "layer_id": 31, "enabled": False},
+            "false",
+        ),
+        (
+            "aftereffects-layers/scripts/update_layer_structure.py",
+            "updateLayer",
+            {"composition_id": 7, "layer_id": 31, "enabled": False},
+            0,
+        ),
+        (
+            "aftereffects-layers/scripts/remove_layer.py",
+            "remove",
+            {"composition_id": 7, "layer_id": 31},
+            "false",
+        ),
+        (
+            "aftereffects-layers/scripts/remove_layer.py",
+            "remove",
+            {"composition_id": 7, "layer_id": 31},
+            0,
+        ),
+    ],
+)
+def test_m1b_skill_coercible_locked_values_are_zero_write(
+    tmp_path, monkeypatch, rel_path, method, kwargs, raw_locked
+):
+    import json
+    import urllib.request
+
+    project_path = str(tmp_path / "shot.aep")
+    comp = {"id": 7, "index": 1, "name": "Main", "frameRate": 24.0, "numLayers": 1}
+    layer = {
+        "id": 31,
+        "compId": 7,
+        "index": 1,
+        "name": "Layer",
+        "layerType": "shapelayer",
+        "enabled": True,
+        "locked": raw_locked,
+    }
+    calls = []
+
+    def fake_urlopen(request, timeout=None):
+        if request.full_url.endswith("/v1/capabilities"):
+            caps = [
+                {
+                    "capabilities": {
+                        "host": "after-effects",
+                        "namespaces": ["project", "layer"],
+                        "methods": {
+                            "project": ["getActive", "getCompositions"],
+                            "layer": ["getById", "getLayers", method],
+                        },
+                    }
+                }
+            ]
+            body = json.dumps(caps).encode("utf-8")
+            return _skill_raw_http_response(body, content_length=len(body))
+        payload = json.loads(request.data.decode("utf-8"))
+        key = (payload["namespace"], payload["method"])
+        calls.append(key)
+        if key == ("project", "getActive"):
+            body = json.dumps({"result": {"name": "shot.aep", "path": project_path}}).encode(
+                "utf-8"
+            )
+        elif key == ("project", "getCompositions"):
+            body = json.dumps({"result": [comp]}).encode("utf-8")
+        elif key == ("layer", "getById"):
+            body = json.dumps({"result": layer}).encode("utf-8")
+        elif key == ("layer", "getLayers"):
+            body = json.dumps({"result": [layer]}).encode("utf-8")
+        else:
+            raise AssertionError(f"unexpected write RPC {key}")
+        return _skill_raw_http_response(body, content_length=len(body))
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    spec = importlib.util.spec_from_file_location("m1b_locked_test", SKILLS_ROOT / rel_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    result = module.main(expected_project_path=project_path, **kwargs)
+
+    assert all(m != method for _ns, m in calls)
+    assert result["success"] is False
+    assert "lock" in result["_meta"]["dcc.error"]["message"].lower()
+
+
+@pytest.mark.parametrize(
+    ("stage", "bad_count"),
+    [
+        ("before", True),
+        ("before", "1"),
+        ("before", 1.5),
+        ("after", False),
+        ("after", "0"),
+        ("after", 0.5),
+    ],
+)
+def test_remove_layer_skill_rejects_coercible_raw_num_layers(
+    tmp_path, monkeypatch, stage, bad_count
+):
+    import json
+    import urllib.request
+
+    project_path = str(tmp_path / "shot.aep")
+    layer = {
+        "id": 31,
+        "compId": 7,
+        "index": 1,
+        "name": "Layer",
+        "layerType": "shapelayer",
+        "enabled": True,
+        "locked": False,
+    }
+    calls = []
+    comp_reads = 0
+
+    def fake_urlopen(request, timeout=None):
+        nonlocal comp_reads
+        if request.full_url.endswith("/v1/capabilities"):
+            caps = [
+                {
+                    "capabilities": {
+                        "host": "after-effects",
+                        "namespaces": ["project", "layer"],
+                        "methods": {
+                            "project": ["getActive", "getCompositions"],
+                            "layer": ["getById", "getLayers", "remove"],
+                        },
+                    }
+                }
+            ]
+            body = json.dumps(caps).encode("utf-8")
+            return _skill_raw_http_response(body, content_length=len(body))
+        payload = json.loads(request.data.decode("utf-8"))
+        key = (payload["namespace"], payload["method"])
+        calls.append(key)
+        if key == ("project", "getActive"):
+            body = json.dumps({"result": {"name": "shot.aep", "path": project_path}}).encode(
+                "utf-8"
+            )
+        elif key == ("project", "getCompositions"):
+            comp_reads += 1
+            count = bad_count if (stage == "before" or comp_reads >= 2) else 1
+            body = json.dumps(
+                {
+                    "result": [
+                        {"id": 7, "index": 1, "name": "Main", "frameRate": 24.0, "numLayers": count}
+                    ]
+                }
+            ).encode("utf-8")
+        elif key == ("layer", "getById"):
+            body = json.dumps({"result": layer}).encode("utf-8")
+        elif key == ("layer", "getLayers"):
+            body = json.dumps({"result": [layer] if comp_reads == 1 else []}).encode("utf-8")
+        elif key == ("layer", "remove"):
+            body = b'{"result": true}'
+        else:
+            raise AssertionError(f"unexpected RPC {key}")
+        return _skill_raw_http_response(body, content_length=len(body))
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    spec = importlib.util.spec_from_file_location(
+        "m1b_count_test", SKILLS_ROOT / "aftereffects-layers/scripts/remove_layer.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    result = module.main(composition_id=7, layer_id=31, expected_project_path=project_path)
+
+    assert result["success"] is False
+    if stage == "before":
+        assert all(m != "remove" for _ns, m in calls)
+        assert "layer count" in result["_meta"]["dcc.error"]["message"].lower()
+    else:
+        assert [m for _ns, m in calls if m == "remove"] == ["remove"]
+        assert result["context"]["write_dispatched"] is True
+        assert result["context"]["layer_id"] == 31
+        assert result["context"]["adobepy"]["retryable"] is False
+        assert "do not retry" in result["prompt"].lower()
+        assert "try again" not in result["prompt"].lower()
 
 
 @pytest.mark.parametrize(
