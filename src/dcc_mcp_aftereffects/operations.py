@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import logging
 import math
 import os
@@ -246,6 +247,8 @@ def _is_stale_save_fallback(project: Any, saved: Any) -> bool:
     """Detect adobepy ProjectProxy.save returning stale self._payload on empty response."""
     if saved is None:
         return True
+    if hasattr(saved, "_payload") and not isinstance(saved._payload, Mapping):
+        return True
     saved_payload = getattr(saved, "_payload", None)
     project_payload = getattr(project, "_payload", None)
     if isinstance(saved_payload, Mapping) and isinstance(project_payload, Mapping):
@@ -261,7 +264,13 @@ def save_project(path: str | None = None, *, app_factory=AfterEffects) -> dict[s
     project = _project(app)
     try:
         saved = project.save(target_path)
-    except (AdobePythonError, TimeoutError, OSError) as exc:
+    except (
+        AdobePythonError,
+        TimeoutError,
+        OSError,
+        http.client.HTTPException,
+        UnicodeDecodeError,
+    ) as exc:
         diagnostics = {**adobe_error_context(exc), "retryable": False}
         return {
             "name": None,
@@ -271,7 +280,7 @@ def save_project(path: str | None = None, *, app_factory=AfterEffects) -> dict[s
             "save_verified": None,
             "save_status": "unknown",
             "requested_path": target_path,
-            "save_error": str(exc),
+            "save_error": str(exc) or type(exc).__name__,
             "save_error_type": type(exc).__name__,
             "save_error_code": exc.code if isinstance(exc, AdobePythonError) else None,
             "adobepy": diagnostics,

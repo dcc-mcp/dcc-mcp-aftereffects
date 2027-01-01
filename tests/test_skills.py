@@ -250,6 +250,145 @@ def test_save_project_skill_preflight_failures_are_deterministic_zero_write(
     assert all(method != "save" for _ns, method, _args in calls)
 
 
+def _skill_raw_http_response(body: bytes, *, content_length: int | None = None):
+    import http.client
+    import io
+
+    headers = ["HTTP/1.1 200 OK", "Content-Type: application/json"]
+    if content_length is not None:
+        headers.append(f"Content-Length: {content_length}")
+    raw = ("\r\n".join(headers) + "\r\n\r\n").encode("ascii") + body
+
+    class _FakeSocket:
+        def makefile(self, _mode):
+            return io.BytesIO(raw)
+
+    resp = http.client.HTTPResponse(_FakeSocket())
+    resp.begin()
+    return resp
+
+
+@pytest.mark.parametrize("mode", ["full", "incomplete_read", "utf8_truncated", "invalid_json"])
+def test_save_project_skill_real_http_truncation_forbids_blind_retry(tmp_path, monkeypatch, mode):
+    import json
+    import urllib.request
+
+    old_path = str(tmp_path / "项目旧.aep")
+    target = str(tmp_path / "项目.aep")
+    full_body = json.dumps(
+        {
+            "result": {
+                "name": "项目.aep",
+                "path": target,
+                "dirty": False,
+                "saveVerified": True,
+            }
+        },
+        ensure_ascii=False,
+    ).encode("utf-8")
+    prefix = b'{"result": {"name": "'
+    calls = []
+
+    def fake_urlopen(request, timeout=None):
+        if request.full_url.endswith("/v1/capabilities"):
+            caps = [
+                {
+                    "capabilities": {
+                        "host": "after-effects",
+                        "namespaces": ["project"],
+                        "methods": {"project": ["getActive", "save"]},
+                    }
+                }
+            ]
+            body = json.dumps(caps).encode("utf-8")
+            return _skill_raw_http_response(body, content_length=len(body))
+        payload = json.loads(request.data.decode("utf-8"))
+        calls.append((payload["namespace"], payload["method"], payload["args"]))
+        if (payload["namespace"], payload["method"]) == ("project", "getActive"):
+            body = json.dumps(
+                {"result": {"name": "项目旧.aep", "path": old_path, "dirty": True}},
+                ensure_ascii=False,
+            ).encode("utf-8")
+            return _skill_raw_http_response(body, content_length=len(body))
+        if (payload["namespace"], payload["method"]) == ("project", "save"):
+            if mode == "full":
+                return _skill_raw_http_response(full_body, content_length=len(full_body))
+            if mode == "incomplete_read":
+                return _skill_raw_http_response(full_body[:10], content_length=len(full_body))
+            if mode == "utf8_truncated":
+                return _skill_raw_http_response(full_body[: len(prefix) + 2], content_length=None)
+            return _skill_raw_http_response(b'{"result": {', content_length=12)
+        raise AssertionError(f"unexpected RPC {payload['namespace']}.{payload['method']}")
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    module = load_script("save_project")
+    result = module.main(path=target)
+
+    assert [(ns, m) for ns, m, _ in calls] == [("project", "getActive"), ("project", "save")]
+    if mode == "full":
+        assert result["success"] is True
+        assert result["context"]["saved"] is True
+        assert result["context"]["save_status"] == "verified"
+        assert result["context"]["path"] == target
+        return
+
+    assert result["success"] is False
+    assert result["context"]["saved"] is False
+    assert result["context"]["save_verified"] is None
+    assert result["context"]["save_status"] == "unknown"
+    assert result["context"]["name"] is None
+    assert result["context"]["path"] is None
+    assert result["context"]["dirty"] is None
+    assert result["context"]["requested_path"] == target
+    assert result["context"]["adobepy"]["retryable"] is False
+    assert "try again" not in result["prompt"].lower()
+    assert "do not retry" in result["prompt"].lower()
+    assert "read-only" in result["prompt"].lower()
+
+
+@pytest.mark.parametrize("mode", ["incomplete_read", "utf8_truncated"])
+def test_save_project_skill_preflight_http_truncation_is_zero_save(tmp_path, monkeypatch, mode):
+    import json
+    import urllib.request
+
+    target = str(tmp_path / "项目.aep")
+    active_body = json.dumps(
+        {"result": {"name": "项目旧.aep", "path": str(tmp_path / "项目旧.aep"), "dirty": True}},
+        ensure_ascii=False,
+    ).encode("utf-8")
+    prefix = b'{"result": {"name": "'
+    calls = []
+
+    def fake_urlopen(request, timeout=None):
+        if request.full_url.endswith("/v1/capabilities"):
+            caps = [
+                {
+                    "capabilities": {
+                        "host": "after-effects",
+                        "namespaces": ["project"],
+                        "methods": {"project": ["getActive", "save"]},
+                    }
+                }
+            ]
+            body = json.dumps(caps).encode("utf-8")
+            return _skill_raw_http_response(body, content_length=len(body))
+        payload = json.loads(request.data.decode("utf-8"))
+        calls.append((payload["namespace"], payload["method"], payload["args"]))
+        if (payload["namespace"], payload["method"]) == ("project", "getActive"):
+            if mode == "incomplete_read":
+                return _skill_raw_http_response(active_body[:10], content_length=len(active_body))
+            return _skill_raw_http_response(active_body[: len(prefix) + 2], content_length=None)
+        raise AssertionError(f"unexpected RPC {payload['namespace']}.{payload['method']}")
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    module = load_script("save_project")
+    result = module.main(path=target)
+
+    assert [(ns, m) for ns, m, _ in calls] == [("project", "getActive")]
+    assert result["success"] is False
+    assert "save_status" not in result["context"]
+
+
 class _MotionIntroQueue:
     def __init__(
         self, output_path, *, status="3019", rendering=False, write_output=True, item_index=1

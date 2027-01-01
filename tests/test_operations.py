@@ -1039,6 +1039,207 @@ def test_save_project_preflight_no_active_project_fails_without_save_call(tmp_pa
     assert [(ns, m) for ns, m, _ in broker.calls] == [("project", "getActive")]
 
 
+def _raw_http_response(body: bytes, *, content_length: int | None = None):
+    import http.client
+    import io
+
+    headers = ["HTTP/1.1 200 OK", "Content-Type: application/json"]
+    if content_length is not None:
+        headers.append(f"Content-Length: {content_length}")
+    raw = ("\r\n".join(headers) + "\r\n\r\n").encode("ascii") + body
+
+    class _FakeSocket:
+        def makefile(self, _mode):
+            return io.BytesIO(raw)
+
+    resp = http.client.HTTPResponse(_FakeSocket())
+    resp.begin()
+    return resp
+
+
+def _install_real_http_broker(monkeypatch, handler):
+    import json
+    import urllib.request
+
+    calls = []
+
+    def fake_urlopen(request, timeout=None):
+        if request.full_url.endswith("/v1/capabilities"):
+            caps = [
+                {
+                    "capabilities": {
+                        "host": "after-effects",
+                        "namespaces": ["project"],
+                        "methods": {"project": ["getActive", "save"]},
+                    }
+                }
+            ]
+            body = json.dumps(caps).encode("utf-8")
+            return _raw_http_response(body, content_length=len(body))
+        payload = json.loads(request.data.decode("utf-8"))
+        calls.append((payload["namespace"], payload["method"], payload["args"]))
+        return handler(payload["namespace"], payload["method"], payload["args"])
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    return calls
+
+
+@pytest.mark.parametrize("mode", ["full", "incomplete_read", "utf8_truncated", "invalid_json"])
+def test_save_project_real_http_response_truncation_cases(tmp_path, monkeypatch, mode):
+    import json
+
+    from adobe.after_effects import AfterEffects
+
+    old_path = str(tmp_path / "项目旧.aep")
+    target = str(tmp_path / "项目.aep")
+    full_body = json.dumps(
+        {
+            "result": {
+                "name": "项目.aep",
+                "path": target,
+                "dirty": False,
+                "saveVerified": True,
+            }
+        },
+        ensure_ascii=False,
+    ).encode("utf-8")
+    # Cut directly inside the first 3-byte UTF-8 sequence of "项".
+    prefix = b'{"result": {"name": "'
+    utf8_cut = len(prefix) + 2
+
+    def handle(namespace, method, args):
+        if (namespace, method) == ("project", "getActive"):
+            body = json.dumps(
+                {"result": {"name": "项目旧.aep", "path": old_path, "dirty": True}},
+                ensure_ascii=False,
+            ).encode("utf-8")
+            return _raw_http_response(body, content_length=len(body))
+        if (namespace, method) == ("project", "save"):
+            if mode == "full":
+                return _raw_http_response(full_body, content_length=len(full_body))
+            if mode == "incomplete_read":
+                return _raw_http_response(full_body[:10], content_length=len(full_body))
+            if mode == "utf8_truncated":
+                return _raw_http_response(full_body[:utf8_cut], content_length=None)
+            return _raw_http_response(b'{"result": {', content_length=12)
+        raise AssertionError(f"unexpected RPC {namespace}.{method}")
+
+    calls = _install_real_http_broker(monkeypatch, handle)
+    result = save_project(target, app_factory=AfterEffects)
+
+    assert [(ns, m) for ns, m, _ in calls] == [("project", "getActive"), ("project", "save")]
+    if mode == "full":
+        assert result["saved"] is True
+        assert result["save_verified"] is True
+        assert result["save_status"] == "verified"
+        assert result["path"] == target
+        return
+
+    assert result["saved"] is False
+    assert result["save_verified"] is None
+    assert result["save_status"] == "unknown"
+    assert result["name"] is None
+    assert result["path"] is None
+    assert result["dirty"] is None
+    assert result["requested_path"] == target
+    assert result["adobepy"]["retryable"] is False
+    assert result["save_error"]
+    if mode == "incomplete_read":
+        assert result["save_error_type"] == "IncompleteRead"
+    elif mode == "utf8_truncated":
+        assert result["save_error_type"] == "UnicodeDecodeError"
+    else:
+        assert result["save_error_type"] == "BrokerConnectionError"
+
+
+def test_save_project_in_place_incomplete_read_returns_unknown(tmp_path, monkeypatch):
+    import json
+
+    from adobe.after_effects import AfterEffects
+
+    old_path = str(tmp_path / "old.aep")
+    full_body = json.dumps(
+        {"result": {"name": "old.aep", "path": old_path, "dirty": False, "saveVerified": True}}
+    ).encode("utf-8")
+
+    def handle(namespace, method, args):
+        if (namespace, method) == ("project", "getActive"):
+            body = json.dumps(
+                {"result": {"name": "old.aep", "path": old_path, "dirty": True}}
+            ).encode("utf-8")
+            return _raw_http_response(body, content_length=len(body))
+        if (namespace, method) == ("project", "save"):
+            return _raw_http_response(full_body[:10], content_length=len(full_body))
+        raise AssertionError(f"unexpected RPC {namespace}.{method}")
+
+    calls = _install_real_http_broker(monkeypatch, handle)
+    result = save_project(None, app_factory=AfterEffects)
+
+    assert [(ns, m) for ns, m, _ in calls] == [("project", "getActive"), ("project", "save")]
+    assert result["saved"] is False
+    assert result["save_verified"] is None
+    assert result["save_status"] == "unknown"
+    assert result["requested_path"] is None
+    assert result["name"] is None
+    assert result["path"] is None
+    assert result["dirty"] is None
+    assert result["save_error_type"] == "IncompleteRead"
+    assert result["adobepy"]["retryable"] is False
+
+
+@pytest.mark.parametrize("mode", ["incomplete_read", "utf8_truncated"])
+def test_save_project_preflight_http_truncation_fails_with_zero_save(tmp_path, monkeypatch, mode):
+    import http.client
+    import json
+
+    from adobe.after_effects import AfterEffects
+
+    target = str(tmp_path / "项目.aep")
+    active_body = json.dumps(
+        {"result": {"name": "项目旧.aep", "path": str(tmp_path / "项目旧.aep"), "dirty": True}},
+        ensure_ascii=False,
+    ).encode("utf-8")
+    prefix = b'{"result": {"name": "'
+
+    def handle(namespace, method, args):
+        if (namespace, method) == ("project", "getActive"):
+            if mode == "incomplete_read":
+                return _raw_http_response(active_body[:10], content_length=len(active_body))
+            return _raw_http_response(active_body[: len(prefix) + 2], content_length=None)
+        raise AssertionError(f"unexpected RPC {namespace}.{method}")
+
+    calls = _install_real_http_broker(monkeypatch, handle)
+    expected_exc = http.client.IncompleteRead if mode == "incomplete_read" else UnicodeDecodeError
+    with pytest.raises(expected_exc):
+        save_project(target, app_factory=AfterEffects)
+    assert [(ns, m) for ns, m, _ in calls] == [("project", "getActive")]
+
+
+def test_save_project_non_mapping_proxy_payload_is_conservative_unknown(tmp_path, monkeypatch):
+    from adobe.after_effects import AfterEffects
+
+    old_path = str(tmp_path / "old.aep")
+    target = str(tmp_path / "out.aep")
+
+    def handle(namespace, method, args):
+        if (namespace, method) == ("project", "getActive"):
+            return {"name": "old.aep", "path": old_path, "dirty": True}
+        if (namespace, method) == ("project", "save"):
+            return True
+        raise AssertionError(f"unexpected RPC {namespace}.{method}")
+
+    broker = _RealSdkBroker({"project": ["getActive", "save"]}, handle)
+    monkeypatch.setattr("adobe.after_effects.session.BrokerClient", lambda **kw: broker)
+    result = save_project(target, app_factory=AfterEffects)
+
+    assert result["saved"] is False
+    assert result["save_verified"] is None
+    assert result["save_status"] == "unknown"
+    assert result["name"] is None
+    assert result["path"] is None
+    assert result["dirty"] is None
+
+
 @pytest.mark.parametrize(
     ("kind", "target_method"),
     [
