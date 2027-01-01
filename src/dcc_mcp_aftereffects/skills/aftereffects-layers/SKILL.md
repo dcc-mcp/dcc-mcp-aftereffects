@@ -55,7 +55,7 @@ values first and use the returned times for curve edits. After a failed or
 timed-out write, inspect the keys before retrying.
 ## Layer structure
 
-Use the positive IDs from `inspect_composition` for these two tools. They require
+Use the positive IDs from `inspect_composition` for these tools. They require
 stable IDs and never select a target by index, name or current selection.
 
 - `create_structure_layer` takes `composition_id` and a `layer_type` of `"null"`,
@@ -63,10 +63,23 @@ stable IDs and never select a target by index, name or current selection.
   `duration` in seconds. Cameras and lights default to the composition center
   unless given a `center_point` of `[x, y]` in pixels.
 - `update_layer_structure` takes `composition_id` and `layer_id`. Set
-  `three_d_layer` to switch dimensions, except for cameras and lights. Pass a
-  same-composition `parent_id` to parent the layer, omit it to keep the current
-  parent, or pass JSON `null` to detach. Locked layers stay locked.
+  `three_d_layer` to switch dimensions (except cameras and lights),
+  `parent_id` (same-composition ID, omit to preserve, JSON `null` to detach),
+  `in_point`, `out_point`, `start_time` (seconds in `[-10800, 10800]`,
+  keeping `in_point < out_point` after any `start_time` shift), `enabled`, or
+  `locked`. Locked layers refuse other changes unless `locked: false` is passed
+  in the same update.
+- `duplicate_layer` takes `composition_id` and `layer_id` and confirms the new
+  stable layer ID by readback.
+- `remove_layer` takes `composition_id` and `layer_id`, refuses locked layers,
+  and confirms the removed ID is absent from the remaining layers by readback.
 
-If creation times out or naming fails, a layer may already exist. Compare the
-current IDs with the pre-call IDs before retrying. After a failed update,
-inspect the layer for partially applied changes.
+Optional `expected_project_path` on `update_layer_structure`, `duplicate_layer`,
+and `remove_layer` performs a pre-write check against `project.getActive` before
+sending the mutation RPC. Because `adobepy 0.23.0` does not accept a host-side
+`expectedProjectPath` on those three layer RPCs, it is not atomic against a
+concurrent project switch between preflight and write.
+
+If a write fails, times out, or hits a truncated response after dispatch, do
+not retry blindly. Inspect the composition and layer IDs read-only first
+(`previous_layer_ids` is included for `duplicate_layer`).

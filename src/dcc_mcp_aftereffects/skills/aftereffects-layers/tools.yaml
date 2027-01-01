@@ -102,7 +102,10 @@ tools:
     timeout_hint_secs: 60
     source_file: scripts/create_structure_layer.py
   - name: update_layer_structure
-    description: Change a layer's 3D switch or parent by stable ID and read back the result.
+    description: >-
+      Change a layer's 3D switch, parent, timing (in_point, out_point, start_time),
+      enabled, or locked state by stable ID and read back the result.
+      expected_project_path is a pre-write check only (not a host-side atomic lock).
     input_schema:
       type: object
       additionalProperties: false
@@ -110,6 +113,11 @@ tools:
       anyOf:
         - required: [three_d_layer]
         - required: [parent_id]
+        - required: [in_point]
+        - required: [out_point]
+        - required: [start_time]
+        - required: [enabled]
+        - required: [locked]
       properties:
         composition_id: {type: integer, minimum: 1}
         layer_id: {type: integer, minimum: 1}
@@ -118,6 +126,15 @@ tools:
           type: [integer, "null"]
           minimum: 1
           description: Layer ID in this composition. Omit to preserve the parent or pass null to detach.
+        in_point: {type: number, minimum: -10800, maximum: 10800, description: Layer in point in seconds.}
+        out_point: {type: number, minimum: -10800, maximum: 10800, description: Layer out point in seconds.}
+        start_time: {type: number, minimum: -10800, maximum: 10800, description: Layer start time in seconds.}
+        enabled: {type: boolean, description: Layer visibility/enabled switch.}
+        locked: {type: boolean, description: Layer lock switch. Pass false in the same update to edit a locked layer.}
+        expected_project_path:
+          type: string
+          minLength: 1
+          description: Optional absolute saved project path checked before dispatch (not atomic against concurrent project switches).
     read_only: false
     destructive: true
     idempotent: false
@@ -125,6 +142,50 @@ tools:
     affinity: any
     timeout_hint_secs: 60
     source_file: scripts/update_layer_structure.py
+  - name: duplicate_layer
+    description: >-
+      Duplicate a layer by stable composition_id and layer_id and read back the new
+      layer ID. expected_project_path is a pre-write check only (not a host-side atomic lock).
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [composition_id, layer_id]
+      properties:
+        composition_id: {type: integer, minimum: 1}
+        layer_id: {type: integer, minimum: 1}
+        expected_project_path:
+          type: string
+          minLength: 1
+          description: Optional absolute saved project path checked before dispatch (not atomic against concurrent project switches).
+    read_only: false
+    destructive: false
+    idempotent: false
+    execution: sync
+    affinity: any
+    timeout_hint_secs: 60
+    source_file: scripts/duplicate_layer.py
+  - name: remove_layer
+    description: >-
+      Remove an unlocked layer by stable composition_id and layer_id and confirm its
+      absence by readback. expected_project_path is a pre-write check only (not a host-side atomic lock).
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [composition_id, layer_id]
+      properties:
+        composition_id: {type: integer, minimum: 1}
+        layer_id: {type: integer, minimum: 1}
+        expected_project_path:
+          type: string
+          minLength: 1
+          description: Optional absolute saved project path checked before dispatch (not atomic against concurrent project switches).
+    read_only: false
+    destructive: true
+    idempotent: false
+    execution: sync
+    affinity: any
+    timeout_hint_secs: 60
+    source_file: scripts/remove_layer.py
   - name: update_layer
     description: Update text, transform, keyframes, or stacking order for one layer.
     input_schema:

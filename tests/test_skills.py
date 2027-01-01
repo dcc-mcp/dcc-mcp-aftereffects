@@ -744,6 +744,16 @@ SKILLS_ROOT = Path(__file__).parents[1] / "src" / "dcc_mcp_aftereffects" / "skil
             {"composition_id": 15, "layer_id": 25, "parent_id": None},
         ),
         (
+            "aftereffects-layers/scripts/duplicate_layer.py",
+            "duplicate_layer",
+            {"composition_id": 15, "layer_id": 25},
+        ),
+        (
+            "aftereffects-layers/scripts/remove_layer.py",
+            "remove_layer",
+            {"composition_id": 15, "layer_id": 25},
+        ),
+        (
             "aftereffects-layers/scripts/inspect_composition.py",
             "inspect_composition",
             {"composition": "Intro"},
@@ -824,3 +834,154 @@ def test_skill_entrypoints_forward_kwargs_to_operation(rel_path, operation_name,
     assert result["success"] is True
     assert result["context"] == {"ok": True}
     operation.assert_called_once_with(**kwargs)
+
+
+@pytest.mark.parametrize(
+    ("rel_path", "method", "kwargs"),
+    [
+        (
+            "aftereffects-layers/scripts/update_layer_structure.py",
+            "updateLayer",
+            {"composition_id": 7, "layer_id": 31, "enabled": False},
+        ),
+        (
+            "aftereffects-layers/scripts/duplicate_layer.py",
+            "duplicate",
+            {"composition_id": 7, "layer_id": 31},
+        ),
+        (
+            "aftereffects-layers/scripts/remove_layer.py",
+            "remove",
+            {"composition_id": 7, "layer_id": 31},
+        ),
+    ],
+)
+def test_m1b_skill_post_dispatch_http_truncation_forbids_blind_retry(
+    tmp_path, monkeypatch, rel_path, method, kwargs
+):
+    import json
+    import urllib.request
+
+    project_path = str(tmp_path / "shot.aep")
+    comp = {"id": 7, "index": 1, "name": "Main", "frameRate": 24.0}
+    layer = {
+        "id": 31,
+        "compId": 7,
+        "index": 1,
+        "name": "Layer",
+        "layerType": "shapelayer",
+        "enabled": True,
+        "locked": False,
+    }
+    full_body = json.dumps({"result": {**layer, "enabled": False}}).encode("utf-8")
+    calls = []
+
+    def fake_urlopen(request, timeout=None):
+        if request.full_url.endswith("/v1/capabilities"):
+            caps = [
+                {
+                    "capabilities": {
+                        "host": "after-effects",
+                        "namespaces": ["project", "layer"],
+                        "methods": {
+                            "project": ["getActive", "getCompositions"],
+                            "layer": ["getById", "getLayers", method],
+                        },
+                    }
+                }
+            ]
+            body = json.dumps(caps).encode("utf-8")
+            return _skill_raw_http_response(body, content_length=len(body))
+        payload = json.loads(request.data.decode("utf-8"))
+        calls.append((payload["namespace"], payload["method"]))
+        key = (payload["namespace"], payload["method"])
+        if key == ("project", "getActive"):
+            body = json.dumps({"result": {"name": "shot.aep", "path": project_path}}).encode(
+                "utf-8"
+            )
+            return _skill_raw_http_response(body, content_length=len(body))
+        if key == ("project", "getCompositions"):
+            body = json.dumps({"result": [comp]}).encode("utf-8")
+            return _skill_raw_http_response(body, content_length=len(body))
+        if key == ("layer", "getById"):
+            body = json.dumps({"result": layer}).encode("utf-8")
+            return _skill_raw_http_response(body, content_length=len(body))
+        if key == ("layer", "getLayers"):
+            body = json.dumps({"result": [layer]}).encode("utf-8")
+            return _skill_raw_http_response(body, content_length=len(body))
+        if key == ("layer", method):
+            return _skill_raw_http_response(full_body[:10], content_length=len(full_body))
+        raise AssertionError(f"unexpected RPC {key}")
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    spec = importlib.util.spec_from_file_location("m1b_skill_test", SKILLS_ROOT / rel_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    result = module.main(expected_project_path=project_path, **kwargs)
+
+    assert [m for ns, m in calls if m == method] == [method]
+    assert result["success"] is False
+    assert result["context"]["adobepy"]["retryable"] is False
+    assert "do not retry" in result["prompt"].lower()
+    assert "try again" not in result["prompt"].lower()
+    assert "read-only" in result["prompt"].lower()
+
+
+@pytest.mark.parametrize(
+    ("rel_path", "method", "kwargs"),
+    [
+        (
+            "aftereffects-layers/scripts/update_layer_structure.py",
+            "updateLayer",
+            {"composition_id": 7, "layer_id": 31, "enabled": False},
+        ),
+        (
+            "aftereffects-layers/scripts/duplicate_layer.py",
+            "duplicate",
+            {"composition_id": 7, "layer_id": 31},
+        ),
+        (
+            "aftereffects-layers/scripts/remove_layer.py",
+            "remove",
+            {"composition_id": 7, "layer_id": 31},
+        ),
+    ],
+)
+def test_m1b_skill_preflight_wrong_project_is_zero_write(
+    tmp_path, monkeypatch, rel_path, method, kwargs
+):
+    import json
+    import urllib.request
+
+    expected = str(tmp_path / "expected.aep")
+    actual = str(tmp_path / "other.aep")
+    calls = []
+
+    def fake_urlopen(request, timeout=None):
+        if request.full_url.endswith("/v1/capabilities"):
+            caps = [
+                {
+                    "capabilities": {
+                        "host": "after-effects",
+                        "namespaces": ["project", "layer"],
+                        "methods": {"project": ["getActive"], "layer": [method]},
+                    }
+                }
+            ]
+            body = json.dumps(caps).encode("utf-8")
+            return _skill_raw_http_response(body, content_length=len(body))
+        payload = json.loads(request.data.decode("utf-8"))
+        calls.append((payload["namespace"], payload["method"]))
+        body = json.dumps({"result": {"name": "other.aep", "path": actual}}).encode("utf-8")
+        return _skill_raw_http_response(body, content_length=len(body))
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    spec = importlib.util.spec_from_file_location("m1b_preflight_test", SKILLS_ROOT / rel_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    result = module.main(expected_project_path=expected, **kwargs)
+
+    assert calls == [("project", "getActive")]
+    assert result["success"] is False
+    assert result["error"] == "HostScriptError"
+    assert "path mismatch" in result["_meta"]["dcc.error"]["message"].lower()
