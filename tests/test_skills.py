@@ -1346,3 +1346,181 @@ def test_m1b_skill_preflight_wrong_project_is_zero_write(
     assert result["success"] is False
     assert result["error"] == "HostScriptError"
     assert "path mismatch" in result["_meta"]["dcc.error"]["message"].lower()
+
+
+@pytest.mark.parametrize(
+    ("field", "expected", "raw_readback"),
+    [
+        ("enabled", False, 0),
+        ("enabled", False, "false"),
+        ("enabled", True, 1),
+        ("enabled", True, "true"),
+        ("locked", False, 0),
+        ("locked", False, "false"),
+        ("locked", True, 1),
+        ("locked", True, "true"),
+    ],
+)
+def test_update_layer_structure_skill_rejects_coercible_raw_switch_readback(
+    tmp_path, monkeypatch, field, expected, raw_readback
+):
+    import json
+    import urllib.request
+
+    project_path = str(tmp_path / "shot.aep")
+    comp = {"id": 7, "index": 1, "name": "Main", "frameRate": 24.0, "numLayers": 1}
+    before = {
+        "id": 31,
+        "compId": 7,
+        "index": 1,
+        "name": "Layer",
+        "layerType": "shapelayer",
+        "enabled": False if (field == "enabled" and expected is True) else True,
+        "locked": True if (field == "locked" and expected is False) else False,
+    }
+    after = {**before, field: raw_readback}
+    calls = []
+    get_by_id_calls = 0
+
+    def fake_urlopen(request, timeout=None):
+        nonlocal get_by_id_calls
+        if request.full_url.endswith("/v1/capabilities"):
+            caps = [
+                {
+                    "capabilities": {
+                        "host": "after-effects",
+                        "namespaces": ["project", "layer"],
+                        "methods": {
+                            "project": ["getActive", "getCompositions"],
+                            "layer": ["getById", "updateLayer"],
+                        },
+                    }
+                }
+            ]
+            body = json.dumps(caps).encode("utf-8")
+            return _skill_raw_http_response(body, content_length=len(body))
+        payload = json.loads(request.data.decode("utf-8"))
+        key = (payload["namespace"], payload["method"])
+        calls.append(key)
+        if key == ("project", "getActive"):
+            body = json.dumps({"result": {"name": "shot.aep", "path": project_path}}).encode(
+                "utf-8"
+            )
+        elif key == ("project", "getCompositions"):
+            body = json.dumps({"result": [comp]}).encode("utf-8")
+        elif key == ("layer", "getById"):
+            get_by_id_calls += 1
+            body = json.dumps({"result": before if get_by_id_calls == 1 else after}).encode("utf-8")
+        elif key == ("layer", "updateLayer"):
+            body = json.dumps({"result": {**before, field: expected}}).encode("utf-8")
+        else:
+            raise AssertionError(f"unexpected RPC {key}")
+        return _skill_raw_http_response(body, content_length=len(body))
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    spec = importlib.util.spec_from_file_location(
+        "m1b_switch_readback_test",
+        SKILLS_ROOT / "aftereffects-layers/scripts/update_layer_structure.py",
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    result = module.main(
+        composition_id=7,
+        layer_id=31,
+        expected_project_path=project_path,
+        **{field: expected},
+    )
+
+    assert [m for _ns, m in calls if m == "updateLayer"] == ["updateLayer"]
+    assert result["success"] is False
+    assert result["context"]["composition_id"] == 7
+    assert result["context"]["layer_id"] == 31
+    assert result["context"]["write_dispatched"] is True
+    assert result["context"]["adobepy"]["retryable"] is False
+    assert "readback mismatch" in result["_meta"]["dcc.error"]["message"].lower()
+    assert "do not retry" in result["prompt"].lower()
+    assert "read-only" in result["prompt"].lower()
+    assert "try again" not in result["prompt"].lower()
+
+
+@pytest.mark.parametrize(
+    ("before_switches", "updates"),
+    [
+        ({"enabled": True, "locked": False}, {"enabled": False, "locked": True}),
+        ({"enabled": False, "locked": True}, {"enabled": True, "locked": False}),
+    ],
+)
+def test_update_layer_structure_skill_accepts_strict_boolean_switches(
+    tmp_path, monkeypatch, before_switches, updates
+):
+    import json
+    import urllib.request
+
+    project_path = str(tmp_path / "shot.aep")
+    comp = {"id": 7, "index": 1, "name": "Main", "frameRate": 24.0, "numLayers": 1}
+    before = {
+        "id": 31,
+        "compId": 7,
+        "index": 1,
+        "name": "Layer",
+        "layerType": "shapelayer",
+        **before_switches,
+    }
+    after = {**before, **updates}
+    calls = []
+    get_by_id_calls = 0
+
+    def fake_urlopen(request, timeout=None):
+        nonlocal get_by_id_calls
+        if request.full_url.endswith("/v1/capabilities"):
+            caps = [
+                {
+                    "capabilities": {
+                        "host": "after-effects",
+                        "namespaces": ["project", "layer"],
+                        "methods": {
+                            "project": ["getActive", "getCompositions"],
+                            "layer": ["getById", "updateLayer"],
+                        },
+                    }
+                }
+            ]
+            body = json.dumps(caps).encode("utf-8")
+            return _skill_raw_http_response(body, content_length=len(body))
+        payload = json.loads(request.data.decode("utf-8"))
+        key = (payload["namespace"], payload["method"])
+        calls.append(key)
+        if key == ("project", "getActive"):
+            body = json.dumps({"result": {"name": "shot.aep", "path": project_path}}).encode(
+                "utf-8"
+            )
+        elif key == ("project", "getCompositions"):
+            body = json.dumps({"result": [comp]}).encode("utf-8")
+        elif key == ("layer", "getById"):
+            get_by_id_calls += 1
+            body = json.dumps({"result": before if get_by_id_calls == 1 else after}).encode("utf-8")
+        elif key == ("layer", "updateLayer"):
+            body = json.dumps({"result": after}).encode("utf-8")
+        else:
+            raise AssertionError(f"unexpected RPC {key}")
+        return _skill_raw_http_response(body, content_length=len(body))
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    spec = importlib.util.spec_from_file_location(
+        "m1b_switch_ok_test",
+        SKILLS_ROOT / "aftereffects-layers/scripts/update_layer_structure.py",
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    result = module.main(
+        composition_id=7,
+        layer_id=31,
+        expected_project_path=project_path,
+        **updates,
+    )
+
+    assert [m for _ns, m in calls if m == "updateLayer"] == ["updateLayer"]
+    assert result["success"] is True
+    assert result["context"]["updated"] is True
+    for key, value in updates.items():
+        assert result["context"]["layer"][key] is value
