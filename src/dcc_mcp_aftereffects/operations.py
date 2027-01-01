@@ -221,6 +221,7 @@ def _layer_by_id(comp: Any, layer_id: int) -> Any:
     layer = comp.get_layer_by_id(layer_id)
     if (
         layer is None
+        or (hasattr(layer, "_payload") and not isinstance(layer._payload, Mapping))
         or type(layer.id) is not int
         or layer.id != layer_id
         or type(layer.comp_id) is not int
@@ -243,17 +244,42 @@ def _timing_tolerance(comp: Any) -> float:
     return 1e-4
 
 
-def _stable_comp_layer_ids(comp: Any, *, error_message: str) -> set[int]:
-    ids: set[int] = set()
+def _read_strict_comp_layer_ids(app: Any, comp: Any, *, error_message: str) -> list[int]:
+    ids: list[int] = []
+    seen: set[int] = set()
+    invoke = getattr(app, "invoke", None)
+    if callable(invoke):
+        raw = invoke("layer", "getLayers", comp.id)
+        if not isinstance(raw, list):
+            raise HostScriptError(error_message)
+        for entry in raw:
+            if not isinstance(entry, Mapping):
+                raise HostScriptError(error_message)
+            entry_id = entry.get("id")
+            entry_comp_id = entry.get("compId") if "compId" in entry else entry.get("comp_id")
+            if (
+                type(entry_id) is not int
+                or entry_id < 1
+                or type(entry_comp_id) is not int
+                or entry_comp_id != comp.id
+                or entry_id in seen
+            ):
+                raise HostScriptError(error_message)
+            seen.add(entry_id)
+            ids.append(entry_id)
+        return ids
     for item in comp.layers:
         if (
-            type(item.id) is not int
+            (hasattr(item, "_payload") and not isinstance(item._payload, Mapping))
+            or type(item.id) is not int
             or item.id < 1
             or type(item.comp_id) is not int
             or item.comp_id != comp.id
+            or item.id in seen
         ):
             raise HostScriptError(error_message)
-        ids.add(item.id)
+        seen.add(item.id)
+        ids.append(item.id)
     return ids
 
 
@@ -659,6 +685,10 @@ _LAYER_WRITE_ERRORS = (
     OSError,
     http.client.HTTPException,
     UnicodeDecodeError,
+    TypeError,
+    ValueError,
+    AttributeError,
+    KeyError,
 )
 
 
@@ -679,8 +709,10 @@ def update_layer_structure(
     """Update layer structure or timing by stable ID and read back the result.
 
     Omit parent_id to preserve the current parent, or pass null to detach.
-    expected_project_path is a pre-write check via project.getActive; adobepy
-    0.23.0 layer.updateLayer does not accept a host-side expectedProjectPath lock.
+    expected_project_path is required when updating in_point, out_point,
+    start_time, enabled, or locked (pure three_d_layer/parent_id calls remain
+    compatible). It is a pre-write check via project.getActive; adobepy 0.23.0
+    layer.updateLayer does not accept a host-side expectedProjectPath lock.
     """
     _composition_id(composition_id)
     _layer_id(layer_id)
@@ -689,6 +721,13 @@ def update_layer_structure(
         raise ValueError(
             "Provide at least one of three_d_layer, parent_id, in_point, out_point, "
             "start_time, enabled, or locked"
+        )
+    uses_new_fields = any(
+        value is not _UNSET for value in (in_point, out_point, start_time, enabled, locked)
+    )
+    if uses_new_fields and expected_project_path is None:
+        raise ValueError(
+            "expected_project_path is required when updating timing, enabled, or locked"
         )
     expected_path = (
         _validate_expected_project_path(expected_project_path)
@@ -740,10 +779,16 @@ def update_layer_structure(
     changes.update(planned_time_inputs)
 
     other_changes = any(key != "locked" for key in changes)
-    if layer.locked is True and other_changes and locked is not False:
-        raise HostScriptError(
-            "Layer is locked; pass locked=False in the same update to change other properties"
-        )
+    if other_changes and locked is not False:
+        if layer.locked is True:
+            raise HostScriptError(
+                "Layer is locked; pass locked=False in the same update to change other properties"
+            )
+        if layer.locked is not False:
+            raise HostScriptError(
+                "Cannot verify layer lock state (locked is unavailable); "
+                "pass locked=False explicitly before updating other properties"
+            )
     if planned_time_inputs:
         current_start = getattr(layer, "start_time", None)
         current_in = getattr(layer, "in_point", None)
@@ -785,49 +830,49 @@ def update_layer_structure(
     try:
         layer.update_layer(**changes)
         current = _layer_by_id(comp, layer_id)
+        mismatch = (
+            (three_d_layer is not _UNSET and current.three_d_layer is not three_d_layer)
+            or (enabled is not _UNSET and current.enabled is not enabled)
+            or (locked is not _UNSET and current.locked is not locked)
+            or (
+                parent_id is not _UNSET
+                and (
+                    type(current.parent_id) is not type(parent_id) or current.parent_id != parent_id
+                )
+            )
+        )
+        if not mismatch and planned_time_inputs:
+            tolerance = _timing_tolerance(comp)
+            for field, expected_value in planned_time_inputs.items():
+                actual_value = getattr(current, field, None)
+                if (
+                    type(actual_value) not in (int, float)
+                    or not math.isfinite(float(actual_value))
+                    or abs(float(actual_value) - expected_value) > tolerance
+                ):
+                    mismatch = True
+                    break
+            if not mismatch:
+                actual_in = getattr(current, "in_point", None)
+                actual_out = getattr(current, "out_point", None)
+                if (
+                    type(actual_in) not in (int, float)
+                    or type(actual_out) not in (int, float)
+                    or not math.isfinite(float(actual_in))
+                    or not math.isfinite(float(actual_out))
+                    or float(actual_in) >= float(actual_out)
+                ):
+                    mismatch = True
+        if mismatch:
+            raise HostScriptError(
+                "Layer structure readback mismatch. Inspect the layer before retrying."
+            )
+        return {"layer": _layer_data(current), "updated": True}
     except _LAYER_WRITE_ERRORS as exc:
         raise HostScriptError(
             f"{exc}. Inspect the layer before retrying.",
             data={"composition_id": comp.id, "layer_id": layer_id, "write_dispatched": True},
         ) from exc
-
-    mismatch = (
-        (three_d_layer is not _UNSET and current.three_d_layer is not three_d_layer)
-        or (enabled is not _UNSET and current.enabled is not enabled)
-        or (locked is not _UNSET and current.locked is not locked)
-        or (
-            parent_id is not _UNSET
-            and (type(current.parent_id) is not type(parent_id) or current.parent_id != parent_id)
-        )
-    )
-    if not mismatch and planned_time_inputs:
-        tolerance = _timing_tolerance(comp)
-        for field, expected_value in planned_time_inputs.items():
-            actual_value = getattr(current, field, None)
-            if (
-                type(actual_value) not in (int, float)
-                or not math.isfinite(float(actual_value))
-                or abs(float(actual_value) - expected_value) > tolerance
-            ):
-                mismatch = True
-                break
-        if not mismatch:
-            actual_in = getattr(current, "in_point", None)
-            actual_out = getattr(current, "out_point", None)
-            if (
-                type(actual_in) not in (int, float)
-                or type(actual_out) not in (int, float)
-                or not math.isfinite(float(actual_in))
-                or not math.isfinite(float(actual_out))
-                or float(actual_in) >= float(actual_out)
-            ):
-                mismatch = True
-    if mismatch:
-        raise HostScriptError(
-            "Layer structure readback mismatch. Inspect the layer before retrying.",
-            data={"composition_id": comp.id, "layer_id": layer_id, "write_dispatched": True},
-        )
-    return {"layer": _layer_data(current), "updated": True}
 
 
 def duplicate_layer(
@@ -839,30 +884,26 @@ def duplicate_layer(
 ) -> dict[str, Any]:
     """Duplicate a layer by stable ID and confirm the new layer ID by readback.
 
-    expected_project_path is a pre-write check via project.getActive; adobepy
-    0.23.0 layer.duplicate does not accept a host-side expectedProjectPath lock.
+    expected_project_path is required as a pre-write check via project.getActive;
+    adobepy 0.23.0 layer.duplicate does not accept a host-side expectedProjectPath lock.
     """
     _composition_id(composition_id)
     _layer_id(layer_id)
-    expected_path = (
-        _validate_expected_project_path(expected_project_path)
-        if expected_project_path is not None
-        else None
-    )
+    expected_path = _validate_expected_project_path(expected_project_path)
     app = app_factory()
     app.require_method("layer", "duplicate")
     project = _project(app)
-    if expected_path is not None:
-        _require_expected_project(project, expected_path)
+    _require_expected_project(project, expected_path)
     comp = _composition_by_id_from_project(project, composition_id)
     layer = _layer_by_id(comp, layer_id)
-    before = _stable_comp_layer_ids(
-        comp, error_message="Cannot establish stable layer IDs before duplication"
+    before = _read_strict_comp_layer_ids(
+        app, comp, error_message="Cannot establish stable layer IDs before duplication"
     )
     if layer_id not in before:
         raise HostScriptError(
             f"After Effects layer ID {layer_id} was not found in composition {comp.id}"
         )
+    before_set = set(before)
     try:
         created = layer.duplicate()
         if (
@@ -871,28 +912,28 @@ def duplicate_layer(
             or type(created.id) is not int
             or created.id < 1
             or created.id == layer_id
-            or created.id in before
+            or created.id in before_set
             or type(created.comp_id) is not int
             or created.comp_id != comp.id
         ):
             raise HostScriptError("Unexpected layer identity in duplication result")
         duplicated = _layer_by_id(comp, created.id)
+        return {
+            "layer": _layer_data(duplicated),
+            "source_layer_id": layer_id,
+            "composition_id": comp.id,
+            "duplicated": True,
+        }
     except _LAYER_WRITE_ERRORS as exc:
         raise HostScriptError(
             f"{exc}. A duplicated layer may remain. Inspect layer IDs before retrying.",
             data={
                 "composition_id": comp.id,
                 "source_layer_id": layer_id,
-                "previous_layer_ids": sorted(before),
+                "previous_layer_ids": sorted(before_set),
                 "write_dispatched": True,
             },
         ) from exc
-    return {
-        "layer": _layer_data(duplicated),
-        "source_layer_id": layer_id,
-        "composition_id": comp.id,
-        "duplicated": True,
-    }
 
 
 def remove_layer(
@@ -904,51 +945,71 @@ def remove_layer(
 ) -> dict[str, Any]:
     """Remove an unlocked layer by stable ID and confirm its absence by readback.
 
-    expected_project_path is a pre-write check via project.getActive; adobepy
-    0.23.0 layer.remove does not accept a host-side expectedProjectPath lock.
+    expected_project_path is required as a pre-write check via project.getActive;
+    adobepy 0.23.0 layer.remove does not accept a host-side expectedProjectPath lock.
     """
     _composition_id(composition_id)
     _layer_id(layer_id)
-    expected_path = (
-        _validate_expected_project_path(expected_project_path)
-        if expected_project_path is not None
-        else None
-    )
+    expected_path = _validate_expected_project_path(expected_project_path)
     app = app_factory()
     app.require_method("layer", "remove")
     project = _project(app)
-    if expected_path is not None:
-        _require_expected_project(project, expected_path)
+    _require_expected_project(project, expected_path)
     comp = _composition_by_id_from_project(project, composition_id)
     layer = _layer_by_id(comp, layer_id)
     if layer.locked is True:
         raise HostScriptError("Cannot remove a locked layer; unlock it explicitly first")
+    if layer.locked is not False:
+        raise HostScriptError(
+            "Cannot verify layer lock state (locked is unavailable); refusing to remove layer"
+        )
+    before_ids = _read_strict_comp_layer_ids(
+        app, comp, error_message="Cannot establish stable layer IDs before removal"
+    )
+    if layer_id not in before_ids:
+        raise HostScriptError(
+            f"After Effects layer ID {layer_id} was not found in composition {comp.id}"
+        )
+    before_count = getattr(comp, "num_layers", None)
+    if type(before_count) is not int or before_count != len(before_ids):
+        raise HostScriptError(
+            "Cannot verify composition layer count before removal; refusing to remove layer"
+        )
+    expected_remaining_count = len(before_ids) - 1
     try:
-        removed = layer.remove()
-        if removed is not True:
-            raise HostScriptError("After Effects layer removal returned false")
-        remaining_layers = list(comp.layers)
-        for item in remaining_layers:
-            if (
-                type(item.id) is not int
-                or item.id < 1
-                or type(item.comp_id) is not int
-                or item.comp_id != comp.id
-            ):
-                raise HostScriptError("Cannot verify remaining layer IDs after removal")
-        if any(item.id == layer_id for item in remaining_layers):
+        invoke = getattr(app, "invoke", None)
+        if callable(invoke):
+            raw_removed = invoke("layer", "remove", comp.id, layer_id, options={"modal": True})
+        else:
+            raw_removed = layer.remove()
+        if type(raw_removed) is not bool or raw_removed is not True:
+            raise HostScriptError("After Effects layer removal did not return boolean true")
+        fresh_comp = _composition_by_id_from_project(project, composition_id)
+        fresh_count = getattr(fresh_comp, "num_layers", None)
+        if type(fresh_count) is not int or fresh_count != expected_remaining_count:
+            raise HostScriptError(
+                "Composition layer count readback did not match expected count after removal"
+            )
+        remaining_ids = _read_strict_comp_layer_ids(
+            app, comp, error_message="Cannot verify remaining layer IDs after removal"
+        )
+        if layer_id in remaining_ids:
             raise HostScriptError(f"After Effects layer ID {layer_id} still exists after removal")
+        if len(remaining_ids) != expected_remaining_count:
+            raise HostScriptError(
+                "Remaining layer ID count did not match composition count after removal"
+            )
+        return {
+            "composition_id": comp.id,
+            "layer_id": layer_id,
+            "removed": True,
+            "remaining_layer_count": len(remaining_ids),
+        }
     except _LAYER_WRITE_ERRORS as exc:
         raise HostScriptError(
             f"{exc}. The layer may already have been removed. Inspect layer IDs before retrying.",
             data={"composition_id": comp.id, "layer_id": layer_id, "write_dispatched": True},
         ) from exc
-    return {
-        "composition_id": comp.id,
-        "layer_id": layer_id,
-        "removed": True,
-        "remaining_layer_count": len(remaining_layers),
-    }
 
 
 def list_fonts(*, app_factory=AfterEffects) -> dict[str, Any]:

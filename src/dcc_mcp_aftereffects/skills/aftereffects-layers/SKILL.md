@@ -67,18 +67,22 @@ stable IDs and never select a target by index, name or current selection.
   `parent_id` (same-composition ID, omit to preserve, JSON `null` to detach),
   `in_point`, `out_point`, `start_time` (seconds in `[-10800, 10800]`,
   keeping `in_point < out_point` after any `start_time` shift), `enabled`, or
-  `locked`. Locked layers refuse other changes unless `locked: false` is passed
-  in the same update.
-- `duplicate_layer` takes `composition_id` and `layer_id` and confirms the new
-  stable layer ID by readback.
-- `remove_layer` takes `composition_id` and `layer_id`, refuses locked layers,
-  and confirms the removed ID is absent from the remaining layers by readback.
+  `locked`. Locked or unknown-lock layers refuse other changes unless
+  `locked: false` is passed in the same update.
+- `duplicate_layer` takes `composition_id`, `layer_id`, and
+  `expected_project_path`, and confirms the new stable layer ID by readback.
+- `remove_layer` takes `composition_id`, `layer_id`, and
+  `expected_project_path`, refuses locked or unknown-lock layers (`locked` must
+  be explicitly `false`), and confirms the removed ID is absent and the fresh
+  composition layer count matches by readback.
 
-Optional `expected_project_path` on `update_layer_structure`, `duplicate_layer`,
-and `remove_layer` performs a pre-write check against `project.getActive` before
-sending the mutation RPC. Because `adobepy 0.23.0` does not accept a host-side
-`expectedProjectPath` on those three layer RPCs, it is not atomic against a
-concurrent project switch between preflight and write.
+`expected_project_path` is required for `duplicate_layer`, `remove_layer`, and
+any `update_layer_structure` call changing timing, `enabled`, or `locked` (pure
+`three_d_layer` / `parent_id` calls remain backward compatible). It performs a
+pre-write check against `project.getActive` before sending the mutation RPC.
+Because `adobepy 0.23.0` does not accept a host-side `expectedProjectPath` on
+those three layer RPCs, it is not atomic against a concurrent project switch
+between preflight and write.
 
 If a write fails, times out, or hits a truncated response after dispatch, do
 not retry blindly. Inspect the composition and layer IDs read-only first

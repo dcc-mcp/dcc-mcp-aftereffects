@@ -326,31 +326,77 @@ def test_update_layer_invalid_timing_switches_or_project_path_never_call_host(op
     factory.assert_not_called()
 
 
-def test_update_layer_projected_timing_and_missing_host_timing_preflight():
+def test_update_layer_projected_timing_and_missing_host_timing_preflight(tmp_path):
+    project_path = str(tmp_path / "shot.aep")
     # Moving in_point to 5.0 with existing out_point 5.0 must fail preflight.
-    app = session("updateLayer", LAYER)
+    client = Mock(target="default")
+    client.capabilities.return_value = capability_payload(methods={"layer": ["updateLayer"]})
+    client.call.side_effect = [{"name": "shot.aep", "path": project_path}, [COMP], LAYER]
+    app = AfterEffects(client=client)
     with pytest.raises(ValueError, match="in_point must be less than out_point"):
-        update_layer_structure(7, 31, in_point=5.0, app_factory=lambda: app)
+        update_layer_structure(
+            7, 31, in_point=5.0, expected_project_path=project_path, app_factory=lambda: app
+        )
     assert not _all_layer_writes(app)
 
     # Non-finite host timing prevents safe preflight projection.
-    app_bad_host = session("updateLayer", {**LAYER, "outPoint": None})
+    client_bad = Mock(target="default")
+    client_bad.capabilities.return_value = capability_payload(methods={"layer": ["updateLayer"]})
+    client_bad.call.side_effect = [
+        {"name": "shot.aep", "path": project_path},
+        [COMP],
+        {**LAYER, "outPoint": None},
+    ]
+    app_bad_host = AfterEffects(client=client_bad)
     with pytest.raises(HostScriptError, match="not a finite number"):
-        update_layer_structure(7, 31, start_time=1.0, app_factory=lambda: app_bad_host)
+        update_layer_structure(
+            7,
+            31,
+            start_time=1.0,
+            expected_project_path=project_path,
+            app_factory=lambda: app_bad_host,
+        )
     assert not _all_layer_writes(app_bad_host)
 
 
-def test_update_layer_locked_refuses_other_changes_unless_unlocked_together():
-    locked_layer = {**LAYER, "locked": True}
-    app = session("updateLayer", locked_layer)
-    with pytest.raises(HostScriptError, match="Layer is locked"):
-        update_layer_structure(7, 31, enabled=False, app_factory=lambda: app)
+@pytest.mark.parametrize("locked_state", [True, None, "missing"])
+def test_update_layer_locked_or_unknown_refuses_other_changes_unless_unlocked_together(
+    tmp_path, locked_state
+):
+    project_path = str(tmp_path / "shot.aep")
+    layer_payload = dict(LAYER)
+    if locked_state == "missing":
+        layer_payload.pop("locked")
+    else:
+        layer_payload["locked"] = locked_state
+    client = Mock(target="default")
+    client.capabilities.return_value = capability_payload(methods={"layer": ["updateLayer"]})
+    client.call.side_effect = [{"name": "shot.aep", "path": project_path}, [COMP], layer_payload]
+    app = AfterEffects(client=client)
+    with pytest.raises(HostScriptError, match="lock"):
+        update_layer_structure(
+            7, 31, enabled=False, expected_project_path=project_path, app_factory=lambda: app
+        )
     assert not _all_layer_writes(app)
 
-    after = {**locked_layer, "locked": False, "enabled": False}
-    app_unlock = session("updateLayer", locked_layer, after, after)
+    after = {**layer_payload, "locked": False, "enabled": False}
+    client_unlock = Mock(target="default")
+    client_unlock.capabilities.return_value = capability_payload(methods={"layer": ["updateLayer"]})
+    client_unlock.call.side_effect = [
+        {"name": "shot.aep", "path": project_path},
+        [COMP],
+        layer_payload,
+        after,
+        after,
+    ]
+    app_unlock = AfterEffects(client=client_unlock)
     result = update_layer_structure(
-        7, 31, locked=False, enabled=False, app_factory=lambda: app_unlock
+        7,
+        31,
+        locked=False,
+        enabled=False,
+        expected_project_path=project_path,
+        app_factory=lambda: app_unlock,
     )
     assert result["updated"] is True
     assert _all_layer_writes(app_unlock) == [
@@ -368,12 +414,29 @@ def test_update_layer_locked_refuses_other_changes_unless_unlocked_together():
         {"outPoint": None},
     ],
 )
-def test_update_layer_new_field_readback_mismatch_fails(after_overrides):
+def test_update_layer_new_field_readback_mismatch_fails(tmp_path, after_overrides):
+    project_path = str(tmp_path / "shot.aep")
     after = {**LAYER, **after_overrides}
-    app = session("updateLayer", LAYER, after, after)
+    client = Mock(target="default")
+    client.capabilities.return_value = capability_payload(methods={"layer": ["updateLayer"]})
+    client.call.side_effect = [
+        {"name": "shot.aep", "path": project_path},
+        [COMP],
+        LAYER,
+        after,
+        after,
+    ]
+    app = AfterEffects(client=client)
     with pytest.raises(HostScriptError, match="readback mismatch") as caught:
         update_layer_structure(
-            7, 31, in_point=1.0, out_point=4.0, enabled=False, locked=True, app_factory=lambda: app
+            7,
+            31,
+            in_point=1.0,
+            out_point=4.0,
+            enabled=False,
+            locked=True,
+            expected_project_path=project_path,
+            app_factory=lambda: app,
         )
     assert caught.value.data["write_dispatched"] is True
     assert len(_all_layer_writes(app)) == 1
@@ -472,10 +535,20 @@ def test_duplicate_layer_confirms_new_stable_id(tmp_path):
         TimeoutError("socket"),
     ],
 )
-def test_duplicate_layer_rejects_bad_identity_or_dispatch_error(dup_result):
-    app = session("duplicate", LAYER, [LAYER, PARENT], dup_result)
+def test_duplicate_layer_rejects_bad_identity_or_dispatch_error(tmp_path, dup_result):
+    project_path = str(tmp_path / "shot.aep")
+    client = Mock(target="default")
+    client.capabilities.return_value = capability_payload(methods={"layer": ["duplicate"]})
+    client.call.side_effect = [
+        {"name": "shot.aep", "path": project_path},
+        [COMP],
+        LAYER,
+        [LAYER, PARENT],
+        dup_result,
+    ]
+    app = AfterEffects(client=client)
     with pytest.raises(HostScriptError, match="Inspect layer IDs") as caught:
-        duplicate_layer(7, 31, app_factory=lambda: app)
+        duplicate_layer(7, 31, expected_project_path=project_path, app_factory=lambda: app)
     assert caught.value.data["composition_id"] == 7
     assert caught.value.data["source_layer_id"] == 31
     assert caught.value.data["previous_layer_ids"] == [31, 51]
@@ -483,25 +556,109 @@ def test_duplicate_layer_rejects_bad_identity_or_dispatch_error(dup_result):
     assert len(_all_layer_writes(app)) == 1
 
 
-def test_duplicate_and_remove_require_capabilities_before_project_access():
+def test_duplicate_and_remove_require_capabilities_before_project_access(tmp_path):
+    project_path = str(tmp_path / "shot.aep")
     app = session("updateLayer")
     with pytest.raises(CapabilityError, match="duplicate"):
-        duplicate_layer(7, 31, app_factory=lambda: app)
+        duplicate_layer(7, 31, expected_project_path=project_path, app_factory=lambda: app)
     with pytest.raises(CapabilityError, match="remove"):
-        remove_layer(7, 31, app_factory=lambda: app)
+        remove_layer(7, 31, expected_project_path=project_path, app_factory=lambda: app)
     app.client.call.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("tool_fn", "extra_kwargs"),
+    [
+        (update_layer_structure, {"in_point": 1.0}),
+        (update_layer_structure, {"out_point": 4.0}),
+        (update_layer_structure, {"start_time": 0.5}),
+        (update_layer_structure, {"enabled": False}),
+        (update_layer_structure, {"locked": False}),
+        (update_layer_structure, {"three_d_layer": True, "enabled": False}),
+        (duplicate_layer, {}),
+        (remove_layer, {}),
+    ],
+)
+@pytest.mark.parametrize("bad_project_path", [None, "", "relative.aep"])
+def test_m1b_requires_expected_project_path_before_host_access(
+    tool_fn, extra_kwargs, bad_project_path
+):
+    factory = Mock()
+    kwargs = dict(extra_kwargs)
+    if bad_project_path is not None:
+        kwargs["expected_project_path"] = bad_project_path
+    with pytest.raises(ValueError, match="expected_project_path|absolute path"):
+        tool_fn(7, 31, **kwargs, app_factory=factory)
+    factory.assert_not_called()
+
+
+def test_tools_yaml_schema_enforces_expected_project_path_contract():
+    import json
+    from pathlib import Path
+
+    from dcc_mcp_core import parse_skill_md
+    from jsonschema import ValidationError, validate
+
+    skill_dir = Path(__file__).parents[1] / "src/dcc_mcp_aftereffects/skills/aftereffects-layers"
+    tools = {t.name: json.loads(t.input_schema) for t in parse_skill_md(str(skill_dir)).tools}
+
+    # Legacy pure three_d_layer / parent_id remains valid without expected_project_path.
+    validate(
+        {"composition_id": 7, "layer_id": 31, "three_d_layer": True},
+        tools["update_layer_structure"],
+    )
+    validate(
+        {"composition_id": 7, "layer_id": 31, "parent_id": None},
+        tools["update_layer_structure"],
+    )
+
+    # Any new field or mixed request requires expected_project_path.
+    for new_field in (
+        {"in_point": 1.0},
+        {"out_point": 4.0},
+        {"start_time": 0.0},
+        {"enabled": False},
+        {"locked": True},
+        {"three_d_layer": True, "enabled": False},
+    ):
+        with pytest.raises(ValidationError):
+            validate(
+                {"composition_id": 7, "layer_id": 31, **new_field},
+                tools["update_layer_structure"],
+            )
+        validate(
+            {
+                "composition_id": 7,
+                "layer_id": 31,
+                "expected_project_path": "/proj/shot.aep",
+                **new_field,
+            },
+            tools["update_layer_structure"],
+        )
+
+    for tool_name in ("duplicate_layer", "remove_layer"):
+        with pytest.raises(ValidationError):
+            validate({"composition_id": 7, "layer_id": 31}, tools[tool_name])
+        validate(
+            {"composition_id": 7, "layer_id": 31, "expected_project_path": "/proj/shot.aep"},
+            tools[tool_name],
+        )
 
 
 def test_remove_layer_confirms_absence_by_id_even_when_remaining_shifts_index(tmp_path):
     project_path = str(tmp_path / "shot.aep")
+    comp_before = {**COMP, "numLayers": 2}
+    comp_after = {**COMP, "numLayers": 1}
     shifted = {**PARENT, "index": 2}
     client = Mock(target="default")
     client.capabilities.return_value = capability_payload(methods={"layer": ["remove"]})
     client.call.side_effect = [
         {"name": "shot.aep", "path": project_path},
-        [COMP],
+        [comp_before],
         LAYER,
+        [LAYER, PARENT],
         True,
+        [comp_after],
         [shifted],
     ]
     app = AfterEffects(client=client)
@@ -515,32 +672,183 @@ def test_remove_layer_confirms_absence_by_id_even_when_remaining_shifts_index(tm
     }
 
 
-def test_remove_layer_refuses_locked_layer_zero_write():
-    app = session("remove", {**LAYER, "locked": True})
-    with pytest.raises(HostScriptError, match="locked"):
-        remove_layer(7, 31, app_factory=lambda: app)
+def test_remove_last_layer_succeeds_only_with_zero_count_and_empty_list(tmp_path):
+    project_path = str(tmp_path / "shot.aep")
+    client = Mock(target="default")
+    client.capabilities.return_value = capability_payload(methods={"layer": ["remove"]})
+    client.call.side_effect = [
+        {"name": "shot.aep", "path": project_path},
+        [{**COMP, "numLayers": 1}],
+        LAYER,
+        [LAYER],
+        True,
+        [{**COMP, "numLayers": 0}],
+        [],
+    ]
+    app = AfterEffects(client=client)
+    result = remove_layer(7, 31, expected_project_path=project_path, app_factory=lambda: app)
+    assert result == {
+        "composition_id": 7,
+        "layer_id": 31,
+        "removed": True,
+        "remaining_layer_count": 0,
+    }
+
+
+@pytest.mark.parametrize("locked_state", [True, None, "missing"])
+def test_remove_layer_refuses_locked_or_unknown_lock_zero_write(tmp_path, locked_state):
+    project_path = str(tmp_path / "shot.aep")
+    layer_payload = dict(LAYER)
+    if locked_state == "missing":
+        layer_payload.pop("locked")
+    else:
+        layer_payload["locked"] = locked_state
+    client = Mock(target="default")
+    client.capabilities.return_value = capability_payload(methods={"layer": ["remove"]})
+    client.call.side_effect = [
+        {"name": "shot.aep", "path": project_path},
+        [{**COMP, "numLayers": 1}],
+        layer_payload,
+    ]
+    app = AfterEffects(client=client)
+    with pytest.raises(HostScriptError, match="lock"):
+        remove_layer(7, 31, expected_project_path=project_path, app_factory=lambda: app)
     assert not _all_layer_writes(app)
 
 
 @pytest.mark.parametrize(
-    ("remove_result", "remaining"),
+    ("remove_result", "fresh_count", "remaining"),
     [
-        (False, None),
-        (True, [LAYER, PARENT]),
-        (True, [{"id": 0, "compId": 7}]),
-        (AdobeTimeoutError("timeout"), None),
-        (TimeoutError("socket"), None),
+        (False, None, None),
+        ("false", None, None),
+        ({"ok": False}, None, None),
+        (1, None, None),
+        (None, None, None),
+        (True, 2, None),
+        (True, None, None),
+        (True, 1, None),
+        (True, 1, [LAYER]),
+        (True, 1, []),
+        (True, 1, [{"id": 0, "compId": 7}]),
+        (True, 1, [PARENT, {**PARENT}]),
+        (AdobeTimeoutError("timeout"), None, None),
+        (TimeoutError("socket"), None, None),
     ],
 )
-def test_remove_layer_failure_paths_never_report_success(remove_result, remaining):
-    responses = [LAYER, remove_result] if remaining is None else [LAYER, remove_result, remaining]
-    app = session("remove", *responses)
+def test_remove_layer_failure_paths_never_report_success(
+    tmp_path, remove_result, fresh_count, remaining
+):
+    project_path = str(tmp_path / "shot.aep")
+    responses = [
+        {"name": "shot.aep", "path": project_path},
+        [{**COMP, "numLayers": 2}],
+        LAYER,
+        [LAYER, PARENT],
+        remove_result,
+    ]
+    if fresh_count is not None:
+        responses.append([{**COMP, "numLayers": fresh_count}])
+        if remaining is not None or fresh_count == 1:
+            responses.append(remaining)
+    elif remove_result is True:
+        responses.append([{**COMP, "numLayers": None}])
+    client = Mock(target="default")
+    client.capabilities.return_value = capability_payload(methods={"layer": ["remove"]})
+    client.call.side_effect = responses
+    app = AfterEffects(client=client)
     with pytest.raises(HostScriptError, match="Inspect layer IDs") as caught:
-        remove_layer(7, 31, app_factory=lambda: app)
+        remove_layer(7, 31, expected_project_path=project_path, app_factory=lambda: app)
     assert caught.value.data["composition_id"] == 7
     assert caught.value.data["layer_id"] == 31
     assert caught.value.data["write_dispatched"] is True
     assert len(_all_layer_writes(app)) == 1
+
+
+@pytest.mark.parametrize(
+    ("operation_name", "method", "corrupt_stage"),
+    [
+        ("update", "updateLayer", "write_null"),
+        ("update", "updateLayer", "readback_true"),
+        ("update", "updateLayer", "readback_bad_in_point"),
+        ("duplicate", "duplicate", "write_null"),
+        ("duplicate", "duplicate", "readback_true"),
+        ("duplicate", "duplicate", "readback_bad_index"),
+        ("remove", "remove", "readback_getlayers_null"),
+        ("remove", "remove", "readback_getlayers_scalar"),
+    ],
+)
+def test_m1b_post_dispatch_corrupt_payloads_stay_non_retryable(
+    tmp_path, monkeypatch, operation_name, method, corrupt_stage
+):
+    import json
+
+    project_path = str(tmp_path / "shot.aep")
+    comp = {**COMP, "numLayers": 2}
+    copy_layer = {**LAYER, "id": 62, "index": 1}
+    get_by_id_calls = 0
+    get_layers_calls = 0
+
+    def handle(namespace, req_method, args):
+        nonlocal get_by_id_calls, get_layers_calls
+        if (namespace, req_method) == ("project", "getActive"):
+            body = json.dumps({"result": {"name": "shot.aep", "path": project_path}}).encode(
+                "utf-8"
+            )
+            return _raw_http_response(body, content_length=len(body))
+        if (namespace, req_method) == ("project", "getCompositions"):
+            count = 1 if (operation_name == "remove" and get_layers_calls >= 1) else 2
+            body = json.dumps({"result": [{**comp, "numLayers": count}]}).encode("utf-8")
+            return _raw_http_response(body, content_length=len(body))
+        if (namespace, req_method) == ("layer", "getById"):
+            get_by_id_calls += 1
+            if get_by_id_calls == 1:
+                body = json.dumps({"result": LAYER}).encode("utf-8")
+            elif corrupt_stage == "readback_true":
+                body = b'{"result": true}'
+            elif corrupt_stage == "readback_bad_in_point":
+                body = json.dumps({"result": {**LAYER, "enabled": False, "inPoint": "bad"}}).encode(
+                    "utf-8"
+                )
+            elif corrupt_stage == "readback_bad_index":
+                body = json.dumps({"result": {**copy_layer, "index": "bad"}}).encode("utf-8")
+            else:
+                body = json.dumps({"result": copy_layer}).encode("utf-8")
+            return _raw_http_response(body, content_length=len(body))
+        if (namespace, req_method) == ("layer", "getLayers"):
+            get_layers_calls += 1
+            if get_layers_calls == 1:
+                body = json.dumps({"result": [LAYER, PARENT]}).encode("utf-8")
+            elif corrupt_stage == "readback_getlayers_null":
+                body = b'{"result": [null]}'
+            else:
+                body = b'{"result": [true]}'
+            return _raw_http_response(body, content_length=len(body))
+        if (namespace, req_method) == ("layer", method):
+            if corrupt_stage == "write_null":
+                body = b"null"
+            elif method == "updateLayer":
+                body = json.dumps({"result": {**LAYER, "enabled": False}}).encode("utf-8")
+            elif method == "duplicate":
+                body = json.dumps({"result": copy_layer}).encode("utf-8")
+            else:
+                body = b'{"result": true}'
+            return _raw_http_response(body, content_length=len(body))
+        raise AssertionError(f"unexpected RPC {namespace}.{req_method}")
+
+    calls = _install_http_broker(monkeypatch, ["getById", "getLayers", method], handle)
+    with pytest.raises(HostScriptError) as caught:
+        if operation_name == "update":
+            update_layer_structure(
+                7, 31, enabled=False, expected_project_path=project_path, app_factory=AfterEffects
+            )
+        elif operation_name == "duplicate":
+            duplicate_layer(7, 31, expected_project_path=project_path, app_factory=AfterEffects)
+        else:
+            remove_layer(7, 31, expected_project_path=project_path, app_factory=AfterEffects)
+    assert [m for ns, m, _ in calls if m == method] == [method]
+    assert caught.value.data["write_dispatched"] is True
+    if operation_name == "duplicate":
+        assert caught.value.data["previous_layer_ids"] == [31, 51]
 
 
 @pytest.mark.parametrize(
@@ -560,6 +868,7 @@ def test_m1b_post_dispatch_http_truncation_is_single_write(
     import json
 
     project_path = str(tmp_path / "项目.aep")
+    comp_with_count = {**COMP, "numLayers": 2}
     full_body = json.dumps(
         {"result": {**LAYER, "name": "项目层", "enabled": False}}, ensure_ascii=False
     ).encode("utf-8")
@@ -572,7 +881,7 @@ def test_m1b_post_dispatch_http_truncation_is_single_write(
             )
             return _raw_http_response(body, content_length=len(body))
         if (namespace, req_method) == ("project", "getCompositions"):
-            body = json.dumps({"result": [COMP]}).encode("utf-8")
+            body = json.dumps({"result": [comp_with_count]}).encode("utf-8")
             return _raw_http_response(body, content_length=len(body))
         if (namespace, req_method) == ("layer", "getById"):
             body = json.dumps({"result": LAYER}).encode("utf-8")

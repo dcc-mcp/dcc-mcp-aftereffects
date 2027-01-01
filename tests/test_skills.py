@@ -863,7 +863,7 @@ def test_m1b_skill_post_dispatch_http_truncation_forbids_blind_retry(
     import urllib.request
 
     project_path = str(tmp_path / "shot.aep")
-    comp = {"id": 7, "index": 1, "name": "Main", "frameRate": 24.0}
+    comp = {"id": 7, "index": 1, "name": "Main", "frameRate": 24.0, "numLayers": 1}
     layer = {
         "id": 31,
         "compId": 7,
@@ -921,10 +921,152 @@ def test_m1b_skill_post_dispatch_http_truncation_forbids_blind_retry(
 
     assert [m for ns, m in calls if m == method] == [method]
     assert result["success"] is False
+    assert result["context"]["write_dispatched"] is True
     assert result["context"]["adobepy"]["retryable"] is False
     assert "do not retry" in result["prompt"].lower()
     assert "try again" not in result["prompt"].lower()
     assert "read-only" in result["prompt"].lower()
+
+
+@pytest.mark.parametrize(
+    ("rel_path", "method", "kwargs", "corrupt_stage"),
+    [
+        (
+            "aftereffects-layers/scripts/update_layer_structure.py",
+            "updateLayer",
+            {"composition_id": 7, "layer_id": 31, "enabled": False},
+            "write_null",
+        ),
+        (
+            "aftereffects-layers/scripts/update_layer_structure.py",
+            "updateLayer",
+            {"composition_id": 7, "layer_id": 31, "enabled": False},
+            "readback_true",
+        ),
+        (
+            "aftereffects-layers/scripts/update_layer_structure.py",
+            "updateLayer",
+            {"composition_id": 7, "layer_id": 31, "enabled": False},
+            "readback_bad_in_point",
+        ),
+        (
+            "aftereffects-layers/scripts/duplicate_layer.py",
+            "duplicate",
+            {"composition_id": 7, "layer_id": 31},
+            "write_null",
+        ),
+        (
+            "aftereffects-layers/scripts/duplicate_layer.py",
+            "duplicate",
+            {"composition_id": 7, "layer_id": 31},
+            "readback_bad_index",
+        ),
+        (
+            "aftereffects-layers/scripts/remove_layer.py",
+            "remove",
+            {"composition_id": 7, "layer_id": 31},
+            "readback_getlayers_null",
+        ),
+    ],
+)
+def test_m1b_skill_corrupt_post_write_response_preserves_context(
+    tmp_path, monkeypatch, rel_path, method, kwargs, corrupt_stage
+):
+    import json
+    import urllib.request
+
+    project_path = str(tmp_path / "shot.aep")
+    comp = {"id": 7, "index": 1, "name": "Main", "frameRate": 24.0, "numLayers": 1}
+    layer = {
+        "id": 31,
+        "compId": 7,
+        "index": 1,
+        "name": "Layer",
+        "layerType": "shapelayer",
+        "enabled": True,
+        "locked": False,
+    }
+    copy_layer = {**layer, "id": 62, "index": 1}
+    calls = []
+    get_by_id_calls = 0
+    get_layers_calls = 0
+
+    def fake_urlopen(request, timeout=None):
+        nonlocal get_by_id_calls, get_layers_calls
+        if request.full_url.endswith("/v1/capabilities"):
+            caps = [
+                {
+                    "capabilities": {
+                        "host": "after-effects",
+                        "namespaces": ["project", "layer"],
+                        "methods": {
+                            "project": ["getActive", "getCompositions"],
+                            "layer": ["getById", "getLayers", method],
+                        },
+                    }
+                }
+            ]
+            body = json.dumps(caps).encode("utf-8")
+            return _skill_raw_http_response(body, content_length=len(body))
+        payload = json.loads(request.data.decode("utf-8"))
+        key = (payload["namespace"], payload["method"])
+        calls.append(key)
+        if key == ("project", "getActive"):
+            body = json.dumps({"result": {"name": "shot.aep", "path": project_path}}).encode(
+                "utf-8"
+            )
+            return _skill_raw_http_response(body, content_length=len(body))
+        if key == ("project", "getCompositions"):
+            count = 0 if (method == "remove" and get_layers_calls >= 1) else 1
+            body = json.dumps({"result": [{**comp, "numLayers": count}]}).encode("utf-8")
+            return _skill_raw_http_response(body, content_length=len(body))
+        if key == ("layer", "getById"):
+            get_by_id_calls += 1
+            if get_by_id_calls == 1:
+                body = json.dumps({"result": layer}).encode("utf-8")
+            elif corrupt_stage == "readback_true":
+                body = b'{"result": true}'
+            elif corrupt_stage == "readback_bad_in_point":
+                body = json.dumps({"result": {**layer, "enabled": False, "inPoint": "bad"}}).encode(
+                    "utf-8"
+                )
+            else:
+                body = json.dumps({"result": {**copy_layer, "index": "bad"}}).encode("utf-8")
+            return _skill_raw_http_response(body, content_length=len(body))
+        if key == ("layer", "getLayers"):
+            get_layers_calls += 1
+            body = (
+                json.dumps({"result": [layer]}).encode("utf-8")
+                if get_layers_calls == 1
+                else b'{"result": [null]}'
+            )
+            return _skill_raw_http_response(body, content_length=len(body))
+        if key == ("layer", method):
+            if corrupt_stage == "write_null":
+                body = b"null"
+            elif method == "updateLayer":
+                body = json.dumps({"result": {**layer, "enabled": False}}).encode("utf-8")
+            elif method == "duplicate":
+                body = json.dumps({"result": copy_layer}).encode("utf-8")
+            else:
+                body = b'{"result": true}'
+            return _skill_raw_http_response(body, content_length=len(body))
+        raise AssertionError(f"unexpected RPC {key}")
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    spec = importlib.util.spec_from_file_location("m1b_corrupt_test", SKILLS_ROOT / rel_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    result = module.main(expected_project_path=project_path, **kwargs)
+
+    assert [m for ns, m in calls if m == method] == [method]
+    assert result["success"] is False
+    assert result["context"]["write_dispatched"] is True
+    assert result["context"]["adobepy"]["retryable"] is False
+    assert "do not retry" in result["prompt"].lower()
+    assert "try again" not in result["prompt"].lower()
+    if method == "duplicate":
+        assert result["context"]["previous_layer_ids"] == [31]
 
 
 @pytest.mark.parametrize(
