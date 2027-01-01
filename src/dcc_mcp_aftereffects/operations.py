@@ -689,7 +689,33 @@ _LAYER_WRITE_ERRORS = (
     ValueError,
     AttributeError,
     KeyError,
+    OverflowError,
 )
+
+
+def _raw_layer_locked(layer: Any) -> Any:
+    """Read raw locked before LayerProxy._optional_bool coerces strings or numbers."""
+    payload = getattr(layer, "_payload", None)
+    if isinstance(payload, Mapping):
+        return payload.get("locked")
+    return getattr(layer, "locked", None)
+
+
+def _raw_comp_num_layers(comp: Any) -> int | None:
+    """Read strict non-negative int numLayers before CompProxy._optional_int coercion."""
+    payload = getattr(comp, "_payload", None)
+    if isinstance(payload, Mapping):
+        if "numLayers" in payload:
+            raw = payload["numLayers"]
+        elif "num_layers" in payload:
+            raw = payload["num_layers"]
+        else:
+            raw = None
+    else:
+        raw = getattr(comp, "num_layers", None)
+    if type(raw) is int and raw >= 0:
+        return raw
+    return None
 
 
 def update_layer_structure(
@@ -780,13 +806,14 @@ def update_layer_structure(
 
     other_changes = any(key != "locked" for key in changes)
     if other_changes and locked is not False:
-        if layer.locked is True:
+        raw_locked = _raw_layer_locked(layer)
+        if raw_locked is True:
             raise HostScriptError(
                 "Layer is locked; pass locked=False in the same update to change other properties"
             )
-        if layer.locked is not False:
+        if raw_locked is not False:
             raise HostScriptError(
-                "Cannot verify layer lock state (locked is unavailable); "
+                "Cannot verify layer lock state (locked must be boolean false); "
                 "pass locked=False explicitly before updating other properties"
             )
     if planned_time_inputs:
@@ -957,11 +984,12 @@ def remove_layer(
     _require_expected_project(project, expected_path)
     comp = _composition_by_id_from_project(project, composition_id)
     layer = _layer_by_id(comp, layer_id)
-    if layer.locked is True:
+    raw_locked = _raw_layer_locked(layer)
+    if raw_locked is True:
         raise HostScriptError("Cannot remove a locked layer; unlock it explicitly first")
-    if layer.locked is not False:
+    if raw_locked is not False:
         raise HostScriptError(
-            "Cannot verify layer lock state (locked is unavailable); refusing to remove layer"
+            "Cannot verify layer lock state (locked must be boolean false); refusing to remove layer"
         )
     before_ids = _read_strict_comp_layer_ids(
         app, comp, error_message="Cannot establish stable layer IDs before removal"
@@ -970,8 +998,8 @@ def remove_layer(
         raise HostScriptError(
             f"After Effects layer ID {layer_id} was not found in composition {comp.id}"
         )
-    before_count = getattr(comp, "num_layers", None)
-    if type(before_count) is not int or before_count != len(before_ids):
+    before_count = _raw_comp_num_layers(comp)
+    if before_count is None or before_count != len(before_ids):
         raise HostScriptError(
             "Cannot verify composition layer count before removal; refusing to remove layer"
         )
@@ -985,8 +1013,8 @@ def remove_layer(
         if type(raw_removed) is not bool or raw_removed is not True:
             raise HostScriptError("After Effects layer removal did not return boolean true")
         fresh_comp = _composition_by_id_from_project(project, composition_id)
-        fresh_count = getattr(fresh_comp, "num_layers", None)
-        if type(fresh_count) is not int or fresh_count != expected_remaining_count:
+        fresh_count = _raw_comp_num_layers(fresh_comp)
+        if fresh_count is None or fresh_count != expected_remaining_count:
             raise HostScriptError(
                 "Composition layer count readback did not match expected count after removal"
             )
