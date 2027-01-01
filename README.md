@@ -158,13 +158,13 @@ Set `ADOBEPY_TOKEN` to the same non-default token used when installing the bridg
 
 The adapter reports ready only after the target After Effects bridge advertises
 the complete typed/official-DOM contract, a real host version RPC succeeds, and
-trusted runtime identity is available. adobepy 0.19.0 attests After Effects CEP
+trusted runtime identity is available. adobepy 0.23.0 attests After Effects CEP
 identity through the shared runtime-identity contract; the adapter still binds
 that claim to the observed host process and its own receipt and fails closed on
 mismatch. A packaging/SDK update alone does not claim live-host acceptance.
 A broker process is stopped only when it was started by this adapter.
 
-Find the CEP panel under **Window > Extensions**. The pinned adobepy 0.19.0
+Find the CEP panel under **Window > Extensions**. The pinned adobepy 0.23.0
 template calls it **DCC-MCP / AdobePy Bridge**; older templates may use
 **adobepy Bridge**. The installed manifest determines the label.
 A source change does not update this adapter's audited CLI pin or an existing
@@ -174,7 +174,7 @@ entry as a missing product feature.
 
 When a connection or session is refused, the panel, `verify` output, and
 readiness logs show the broker's public-safe rejection reason (numeric `code`,
-`message`, and `data.missingFields` when present). With `adobepy 0.19.0`, a
+`message`, and `data.missingFields` when present). With `adobepy 0.23.0`, a
 manually launched After Effects session without `__ADOBEPY_HOST_IDENTITY`
 returns `-32010` with `missingFields: host.pid, host.processStartIdentity,
 host.executablePath, host.profileId` (replacing the pre-0.14.2

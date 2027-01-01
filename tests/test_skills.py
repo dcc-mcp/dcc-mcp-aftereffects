@@ -3,6 +3,7 @@ import importlib.util
 import os
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Optional
 from unittest import mock
 
 import pytest
@@ -25,11 +26,30 @@ def load_script(name):
 
 
 def test_project_skills_use_typed_aftereffects_facade(tmp_path):
+    target = str(tmp_path / "intro.aep")
     comp = SimpleNamespace(name="Intro", width=1920, height=1080, duration=5.0)
-    project = SimpleNamespace(name="Demo", item_count=1, compositions=[comp], save=mock.Mock())
+    saved = SimpleNamespace(name="intro.aep", path=target, dirty=False, save_verified=True)
+    project = SimpleNamespace(
+        name="Demo",
+        path=None,
+        dirty=True,
+        item_count=1,
+        compositions=[comp],
+        save=mock.Mock(return_value=saved),
+    )
     app = SimpleNamespace(project=project, active_item=comp)
     cases = (
-        ("inspect_project", (), {"project_name": "Demo", "item_count": 1, "active_item": "Intro"}),
+        (
+            "inspect_project",
+            (),
+            {
+                "project_name": "Demo",
+                "path": None,
+                "dirty": True,
+                "item_count": 1,
+                "active_item": "Intro",
+            },
+        ),
         (
             "list_compositions",
             (),
@@ -40,15 +60,334 @@ def test_project_skills_use_typed_aftereffects_facade(tmp_path):
         ),
         (
             "save_project",
-            (str(tmp_path / "intro.aep"),),
-            {"path": str(tmp_path / "intro.aep"), "saved": True},
+            (target,),
+            {
+                "name": "intro.aep",
+                "path": target,
+                "requested_path": target,
+                "dirty": False,
+                "saved": True,
+                "save_verified": True,
+                "save_status": "verified",
+            },
         ),
     )
     for name, args, expected in cases:
         module = load_script(name)
         with mock.patch.object(module, "AfterEffects", return_value=app):
             assert getattr(module, name)(*args) == expected
-    project.save.assert_called_once_with(str(tmp_path / "intro.aep"))
+    project.save.assert_called_once_with(target)
+
+
+@pytest.mark.parametrize(
+    ("save_verified", "dirty", "returned_path", "expect_success", "expected_status"),
+    [
+        (True, False, "saved.aep", True, "verified"),
+        (False, True, "old.aep", False, "failed"),
+        (None, None, None, False, "unknown"),
+    ],
+)
+def test_save_project_skill_entrypoint_surfaces_verification_states(
+    tmp_path, save_verified, dirty, returned_path, expect_success, expected_status
+):
+    requested = str(tmp_path / "target.aep")
+    actual_path = str(tmp_path / returned_path) if returned_path else None
+    saved = SimpleNamespace(
+        name="target.aep", path=actual_path, dirty=dirty, save_verified=save_verified
+    )
+    project = SimpleNamespace(name="old.aep", save=mock.Mock(return_value=saved))
+    app = SimpleNamespace(project=project)
+    module = load_script("save_project")
+    with mock.patch.object(module, "AfterEffects", return_value=app):
+        result = module.main(path=requested)
+    assert result["success"] is expect_success
+    assert result["context"]["save_verified"] is save_verified
+    assert result["context"]["saved"] is (save_verified is True)
+    assert result["context"]["save_status"] == expected_status
+    assert result["context"]["path"] == actual_path
+    assert result["context"]["requested_path"] == requested
+    if save_verified is None:
+        assert "try again" not in result["prompt"].lower()
+        assert "read-only" in result["prompt"].lower()
+
+
+@pytest.mark.parametrize(
+    ("outcome", "expected_code"),
+    [
+        ("readback_error", -32004),
+        ("timeout", -32007),
+    ],
+)
+def test_save_project_skill_post_dispatch_error_forbids_blind_retry(
+    tmp_path, monkeypatch, outcome, expected_code
+):
+    from adobe.core.errors import HostScriptError
+    from adobe.core.errors import TimeoutError as AdobeTimeoutError
+
+    requested = str(tmp_path / "target.aep")
+    old_path = str(tmp_path / "old.aep")
+    calls = []
+
+    class Broker:
+        def capabilities(self):
+            return [
+                {
+                    "capabilities": {
+                        "host": "after-effects",
+                        "namespaces": ["project"],
+                        "methods": {"project": ["getActive", "save"]},
+                    }
+                }
+            ]
+
+        def call(self, host, namespace, method, *, args, **kwargs):
+            calls.append((namespace, method, args))
+            if (namespace, method) == ("project", "getActive"):
+                return {"name": "old.aep", "path": old_path, "dirty": True}
+            if (namespace, method) == ("project", "save"):
+                if outcome == "timeout":
+                    raise AdobeTimeoutError("RPC timed out")
+                raise HostScriptError("app.project unavailable after save")
+            raise AssertionError(f"unexpected RPC {namespace}.{method}")
+
+    monkeypatch.setattr("adobe.after_effects.session.BrokerClient", lambda **kw: Broker())
+    module = load_script("save_project")
+    result = module.main(path=requested)
+
+    assert calls == [("project", "getActive", ()), ("project", "save", (requested,))]
+    assert result["success"] is False
+    assert result["context"]["saved"] is False
+    assert result["context"]["save_verified"] is None
+    assert result["context"]["save_status"] == "unknown"
+    assert result["context"]["name"] is None
+    assert result["context"]["path"] is None
+    assert result["context"]["dirty"] is None
+    assert result["context"]["requested_path"] == requested
+    assert result["context"]["adobepy"]["error_code"] == expected_code
+    assert result["context"]["adobepy"]["retryable"] is False
+    assert "try again" not in result["prompt"].lower()
+    assert "do not retry" in result["prompt"].lower()
+    solutions = result["context"].get("possible_solutions", [])
+    assert all("retry with a longer timeout" not in s.lower() for s in solutions)
+
+
+@pytest.mark.parametrize("raw_response", [None, {}])
+def test_save_project_skill_empty_response_hides_stale_old_project(
+    tmp_path, monkeypatch, raw_response
+):
+    requested = str(tmp_path / "new.aep")
+    old_path = str(tmp_path / "old.aep")
+    calls = []
+
+    class Broker:
+        def capabilities(self):
+            return [
+                {
+                    "capabilities": {
+                        "host": "after-effects",
+                        "namespaces": ["project"],
+                        "methods": {"project": ["getActive", "save"]},
+                    }
+                }
+            ]
+
+        def call(self, host, namespace, method, *, args, **kwargs):
+            calls.append((namespace, method, args))
+            if (namespace, method) == ("project", "getActive"):
+                return {"name": "old.aep", "path": old_path, "dirty": True}
+            if (namespace, method) == ("project", "save"):
+                return raw_response
+            raise AssertionError(f"unexpected RPC {namespace}.{method}")
+
+    monkeypatch.setattr("adobe.after_effects.session.BrokerClient", lambda **kw: Broker())
+    module = load_script("save_project")
+    result = module.main(path=requested)
+
+    assert calls == [("project", "getActive", ()), ("project", "save", (requested,))]
+    assert result["success"] is False
+    assert result["context"]["saved"] is False
+    assert result["context"]["save_verified"] is None
+    assert result["context"]["save_status"] == "unknown"
+    assert result["context"]["name"] is None
+    assert result["context"]["path"] is None
+    assert result["context"]["dirty"] is None
+    assert result["context"]["requested_path"] == requested
+    assert "try again" not in result["prompt"].lower()
+    assert "read-only" in result["prompt"].lower()
+
+
+@pytest.mark.parametrize("failure_mode", ["relative_path", "no_active", "missing_capability"])
+def test_save_project_skill_preflight_failures_are_deterministic_zero_write(
+    tmp_path, monkeypatch, failure_mode
+):
+    calls = []
+    methods = ["getActive"] if failure_mode == "missing_capability" else ["getActive", "save"]
+
+    class Broker:
+        def capabilities(self):
+            return [
+                {
+                    "capabilities": {
+                        "host": "after-effects",
+                        "namespaces": ["project"],
+                        "methods": {"project": methods},
+                    }
+                }
+            ]
+
+        def call(self, host, namespace, method, *, args, **kwargs):
+            calls.append((namespace, method, args))
+            if (namespace, method) == ("project", "getActive"):
+                return None
+            raise AssertionError(f"unexpected RPC {namespace}.{method}")
+
+    monkeypatch.setattr("adobe.after_effects.session.BrokerClient", lambda **kw: Broker())
+    module = load_script("save_project")
+    target = "relative.aep" if failure_mode == "relative_path" else str(tmp_path / "target.aep")
+    result = module.main(path=target)
+
+    assert result["success"] is False
+    assert "save_status" not in result["context"]
+    assert all(method != "save" for _ns, method, _args in calls)
+
+
+def _skill_raw_http_response(body: bytes, *, content_length: Optional[int] = None):
+    import http.client
+    import io
+
+    headers = ["HTTP/1.1 200 OK", "Content-Type: application/json"]
+    if content_length is not None:
+        headers.append(f"Content-Length: {content_length}")
+    raw = ("\r\n".join(headers) + "\r\n\r\n").encode("ascii") + body
+
+    class _FakeSocket:
+        def makefile(self, _mode):
+            return io.BytesIO(raw)
+
+    resp = http.client.HTTPResponse(_FakeSocket())
+    resp.begin()
+    return resp
+
+
+@pytest.mark.parametrize("mode", ["full", "incomplete_read", "utf8_truncated", "invalid_json"])
+def test_save_project_skill_real_http_truncation_forbids_blind_retry(tmp_path, monkeypatch, mode):
+    import json
+    import urllib.request
+
+    old_path = str(tmp_path / "项目旧.aep")
+    target = str(tmp_path / "项目.aep")
+    full_body = json.dumps(
+        {
+            "result": {
+                "name": "项目.aep",
+                "path": target,
+                "dirty": False,
+                "saveVerified": True,
+            }
+        },
+        ensure_ascii=False,
+    ).encode("utf-8")
+    prefix = b'{"result": {"name": "'
+    calls = []
+
+    def fake_urlopen(request, timeout=None):
+        if request.full_url.endswith("/v1/capabilities"):
+            caps = [
+                {
+                    "capabilities": {
+                        "host": "after-effects",
+                        "namespaces": ["project"],
+                        "methods": {"project": ["getActive", "save"]},
+                    }
+                }
+            ]
+            body = json.dumps(caps).encode("utf-8")
+            return _skill_raw_http_response(body, content_length=len(body))
+        payload = json.loads(request.data.decode("utf-8"))
+        calls.append((payload["namespace"], payload["method"], payload["args"]))
+        if (payload["namespace"], payload["method"]) == ("project", "getActive"):
+            body = json.dumps(
+                {"result": {"name": "项目旧.aep", "path": old_path, "dirty": True}},
+                ensure_ascii=False,
+            ).encode("utf-8")
+            return _skill_raw_http_response(body, content_length=len(body))
+        if (payload["namespace"], payload["method"]) == ("project", "save"):
+            if mode == "full":
+                return _skill_raw_http_response(full_body, content_length=len(full_body))
+            if mode == "incomplete_read":
+                return _skill_raw_http_response(full_body[:10], content_length=len(full_body))
+            if mode == "utf8_truncated":
+                return _skill_raw_http_response(full_body[: len(prefix) + 2], content_length=None)
+            return _skill_raw_http_response(b'{"result": {', content_length=12)
+        raise AssertionError(f"unexpected RPC {payload['namespace']}.{payload['method']}")
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    module = load_script("save_project")
+    result = module.main(path=target)
+
+    assert [(ns, m) for ns, m, _ in calls] == [("project", "getActive"), ("project", "save")]
+    if mode == "full":
+        assert result["success"] is True
+        assert result["context"]["saved"] is True
+        assert result["context"]["save_status"] == "verified"
+        assert result["context"]["path"] == target
+        return
+
+    assert result["success"] is False
+    assert result["context"]["saved"] is False
+    assert result["context"]["save_verified"] is None
+    assert result["context"]["save_status"] == "unknown"
+    assert result["context"]["name"] is None
+    assert result["context"]["path"] is None
+    assert result["context"]["dirty"] is None
+    assert result["context"]["requested_path"] == target
+    assert result["context"]["adobepy"]["retryable"] is False
+    assert "try again" not in result["prompt"].lower()
+    assert "do not retry" in result["prompt"].lower()
+    assert "read-only" in result["prompt"].lower()
+
+
+@pytest.mark.parametrize("mode", ["incomplete_read", "utf8_truncated"])
+def test_save_project_skill_preflight_http_truncation_is_zero_save(tmp_path, monkeypatch, mode):
+    import json
+    import urllib.request
+
+    target = str(tmp_path / "项目.aep")
+    active_body = json.dumps(
+        {"result": {"name": "项目旧.aep", "path": str(tmp_path / "项目旧.aep"), "dirty": True}},
+        ensure_ascii=False,
+    ).encode("utf-8")
+    prefix = b'{"result": {"name": "'
+    calls = []
+
+    def fake_urlopen(request, timeout=None):
+        if request.full_url.endswith("/v1/capabilities"):
+            caps = [
+                {
+                    "capabilities": {
+                        "host": "after-effects",
+                        "namespaces": ["project"],
+                        "methods": {"project": ["getActive", "save"]},
+                    }
+                }
+            ]
+            body = json.dumps(caps).encode("utf-8")
+            return _skill_raw_http_response(body, content_length=len(body))
+        payload = json.loads(request.data.decode("utf-8"))
+        calls.append((payload["namespace"], payload["method"], payload["args"]))
+        if (payload["namespace"], payload["method"]) == ("project", "getActive"):
+            if mode == "incomplete_read":
+                return _skill_raw_http_response(active_body[:10], content_length=len(active_body))
+            return _skill_raw_http_response(active_body[: len(prefix) + 2], content_length=None)
+        raise AssertionError(f"unexpected RPC {payload['namespace']}.{payload['method']}")
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    module = load_script("save_project")
+    result = module.main(path=target)
+
+    assert [(ns, m) for ns, m, _ in calls] == [("project", "getActive")]
+    assert result["success"] is False
+    assert "save_status" not in result["context"]
 
 
 class _MotionIntroQueue:

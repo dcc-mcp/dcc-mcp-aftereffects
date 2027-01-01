@@ -1,6 +1,6 @@
 tools:
   - name: inspect_project
-    description: Return active After Effects project and item metadata.
+    description: Return active After Effects project metadata (including path and dirty) and item metadata.
     input_schema: {type: object, properties: {}}
     read_only: true
     destructive: false
@@ -20,7 +20,7 @@ tools:
     timeout_hint_secs: 30
     source_file: scripts/list_compositions.py
   - name: save_project
-    description: Save the After Effects project to an explicit absolute .aep path.
+    description: Save the After Effects project to an explicit absolute .aep path and report fresh save_verified/dirty/path readback. On unknown or timed-out outcomes, inspect the project and target file read-only before deciding whether to save again.
     input_schema:
       type: object
       required: [path]
@@ -73,7 +73,7 @@ tools:
     timeout_hint_secs: 60
     source_file: scripts/open_project.py
   - name: list_project_items
-    description: List or find project items, compositions, footage, folders, and selected items.
+    description: List or find project items, compositions, footage (with file_path and missing_footage), folders, and selected items.
     input_schema:
       type: object
       properties:

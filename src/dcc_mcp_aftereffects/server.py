@@ -27,7 +27,7 @@ from .install_verification import (
     receipt_bound_runtime_identity_valid,
     receipt_runtime_binding,
 )
-from .runtime import AfterEffectsStatus, probe_aftereffects
+from .runtime import AfterEffectsStatus, probe_aftereffects, runtime_version_mismatch_reason
 
 logger = logging.getLogger(__name__)
 DEFAULT_PORT = 0
@@ -111,17 +111,29 @@ class AfterEffectsMcpServer(DccServerBase):
             timeout=self.adapter_config.timeout,
         )
         binding, artifact_present = self._receipt_binding()
+        version_mismatch = None
         if binding is None:
             receipt_bound = not artifact_present
+            if status.ready and receipt_bound and status.identity is not None:
+                version_mismatch = runtime_version_mismatch_reason(status.identity)
         else:
             receipt_bound = receipt_bound_runtime_identity_valid(
                 binding, status, self._process_probe
             )
-        ready = status.ready and receipt_bound
-        effective = (
-            status
-            if ready
-            else AfterEffectsStatus(
+        ready = status.ready and receipt_bound and version_mismatch is None
+        if ready:
+            effective = status
+        elif version_mismatch is not None:
+            effective = AfterEffectsStatus(
+                False,
+                version_mismatch,
+                version=status.version,
+                target=status.target,
+                error_type="runtime_version_mismatch",
+                rejection=status.rejection,
+            )
+        else:
+            effective = AfterEffectsStatus(
                 False,
                 (
                     status.reason
@@ -133,7 +145,6 @@ class AfterEffectsMcpServer(DccServerBase):
                 error_type=status.error_type,
                 rejection=status.rejection,
             )
-        )
         changed = effective != self._bridge_status
         self._bridge_status = effective
         self._readiness.probe.set_dcc_ready(ready)

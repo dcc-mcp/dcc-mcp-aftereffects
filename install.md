@@ -22,18 +22,18 @@ point and do not claim catalog installation is complete.
 - **Python:** 3.9 or newer for the adapter sidecar; this is not After Effects'
   embedded ExtendScript runtime.
 - **dcc-mcp-core:** `>=0.22.2,<1.0.0` in the selected Python environment.
-- **adobepy:** Python SDK 0.19.0 plus the matching audited `adobepy` CLI binary.
+- **adobepy:** Python SDK 0.23.0 plus the matching audited `adobepy` CLI binary.
 - **Authentication:** one non-empty `ADOBEPY_TOKEN` shared by the broker and
   CEP bridge.
 - **Permissions:** write access to the current user's CEP extension and
   DCC Buddy state directories.
 
 The PyPI `adobepy` wheel contains the Python SDK, not the Rust CLI. On Windows,
-use the official `adobepy-v0.19.0` release asset
-`adobepy-0.19.0-windows-x64.zip`. The adapter pins its published archive SHA-256
-`3a91bf3cbc051c2142c04a6ababbd2e821ca19cacf09c151b9ec001e3ec6892d`
+use the official `adobepy-v0.23.0` release asset
+`adobepy-0.23.0-windows-x64.zip`. The adapter pins its published archive SHA-256
+`fd89d2e7dfd7290f07a29a3022f690f70ccd0f67a35a87dd1beb70b1f9f80004`
 and the extracted `bin/adobepy.exe` SHA-256
-`30b84ee00405fa15574e7679b45108e63796320f233e37f62a18396da8c57457`.
+`c6a34aa215a49d523b5e599b2747ced4466918bd923c4c8b470e41dfd463a8bb`.
 Set `ADOBEPY_CLI` to that executable. An optional `ADOBEPY_CLI_SHA256` must equal
 the pinned executable digest; it cannot introduce a new trust root. The
 package-owned digest map binds the selected versioned asset, bounded manifest,
@@ -190,8 +190,8 @@ verification guarantees.
    closed instead of treating a broker socket or manual UI claim as readiness.
 
 The official CEP layout is `CSXS/manifest.xml`. The adapter consumes adobepy
-0.19.0's validated typed runtime identity and uses canonical OS process-start
-tokens. AdobePy 0.19.0 attests After Effects CEP sessions through the shared
+0.23.0's validated typed runtime identity and uses canonical OS process-start
+tokens. AdobePy 0.19.0+ attests After Effects CEP sessions through the shared
 typed runtime-identity contract (upstream fix #107); older 0.12.0 builds
 rejected the same claim as `ERROR_IDENTITY_UNAVAILABLE`. This adapter binds the
 attestation to the independently observed host process and its receipted CEP
@@ -245,7 +245,7 @@ identity, so readiness intentionally fails closed until you re-run `attach
 ### Find the bridge panel
 
 After Effects exposes CEP panels through **Window > Extensions**. Look for
-**DCC-MCP / AdobePy Bridge** with this adapter's pinned adobepy 0.19.0
+**DCC-MCP / AdobePy Bridge** with this adapter's pinned adobepy 0.23.0
 template. An older template may label it **adobepy Bridge**; inspect the installed
 `CSXS/manifest.xml` instead of assuming a version from its label. This is an
 extension entry, not a custom top-level DCC Buddy menu.
@@ -281,10 +281,10 @@ message but never the token.
 ## Upgrade
 
 Keep the same Python and host paths. Upgrade the wheel and point `ADOBEPY_CLI`
-at the matching 0.19.0 bundle. Coordinate any shared broker restart with other
+at the matching 0.23.0 bundle. Coordinate any shared broker restart with other
 clients first. Verification requires that exact broker executable and version.
-The 0.12.0 and 0.14.2 pins remain available to validate prior receipts during
-migration. Preview the plan before applying it:
+The 0.12.0, 0.14.2, 0.18.0, and 0.19.0 pins remain available to validate prior
+receipts during migration. Preview the plan before applying it:
 
 ```text
 python -m pip install --upgrade dcc-mcp-aftereffects
@@ -294,7 +294,7 @@ dcc-mcp-aftereffects verify --dcc-path "<absolute After Effects path>" --python 
 ```
 
 For a live upgrade, close the old panel, keep the selected After Effects
-process running and start the matching 0.19.0 broker. Add `--pid <pid>` to both
+process running and start the matching 0.23.0 broker. Add `--pid <pid>` to both
 upgrade commands. Preview checks that process. Apply binds the staged config to
 its observed identity and the final CEP profile. When prompted on stderr, open
 AdobePy Bridge in that process. The transaction waits up to 15 minutes for a new
@@ -340,7 +340,7 @@ extensions, the broker, and adobepy remain operator-owned.
 
 On a refused connection or session, `verify` and the Bridge panel show the
 broker's public-safe rejection reason (numeric `code`, `message`, and
-`data.missingFields` when present). On `adobepy 0.19.0`, a missing
+`data.missingFields` when present). On `adobepy 0.23.0`, a missing
 `__ADOBEPY_HOST_IDENTITY` launch context returns `-32010` with
 `missingFields: host.pid, host.processStartIdentity, host.executablePath,
 host.profileId` (replacing the older pre-0.14.2 `adapterOwnedLaunchReceipt`
