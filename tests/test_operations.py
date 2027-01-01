@@ -287,6 +287,360 @@ def test_update_layer_empty_style_dict_does_not_prevent_transform():
     )
 
 
+@pytest.mark.parametrize(
+    ("extra", "match"),
+    [
+        ({"property_name": "opacity"}, "provided together"),
+        ({"keyframes": [{"time": 0, "value": 100}]}, "provided together"),
+        ({"property_name": "   ", "keyframes": []}, "non-empty string"),
+        ({"property_name": "opacity", "keyframes": "bad"}, "must be a list"),
+        ({"property_name": "opacity", "keyframes": [123]}, "must be an object"),
+        ({"move": "invalid"}, "Unsupported layer move"),
+        ({"move": "before"}, "relative_to is required"),
+        ({"move": "after"}, "relative_to is required"),
+        ({"move": "end", "relative_to": 11}, "only valid for before/after"),
+        ({"relative_to": 11}, "only valid for before/after"),
+        ({"text_properties": {"text": "inject"}}, "style fields"),
+        ({"text_properties": {"command_name": "x"}}, "style fields"),
+        ({"text_properties": {"timeout_ms": 10}}, "style fields"),
+        ({"text_properties": ["bad"]}, "must be an object"),
+        ({"text": 123}, "must be a string"),
+        ({"rotation": float("nan")}, "finite number"),
+        ({"opacity": True}, "finite number"),
+        ({"position": [100]}, "2- or 3-element"),
+        ({"scale": [100, 100, 100, 100]}, "2- or 3-element"),
+        ({"anchor_point": ["x", 0]}, "finite number"),
+    ],
+)
+def test_update_layer_rejects_invalid_composite_inputs_before_host_access(extra, match):
+    app_factory = mock.Mock()
+    kwargs = {"text": "Updated", "rotation": 30, **extra}
+    with pytest.raises(ValueError, match=match):
+        update_layer(1, 13, app_factory=app_factory, **kwargs)
+    app_factory.assert_not_called()
+
+
+def test_update_layer_resolves_missing_move_target_before_any_write():
+    text_layer = layer(id=13)
+    for method in ("set_source_text", "set_transform", "set_keyframes", "move_before"):
+        setattr(text_layer, method, mock.Mock(return_value=text_layer))
+    composition = item(layers=[text_layer], get_layer_by_id=mock.Mock(return_value=None))
+    composition.get_layer_by_id.side_effect = lambda key: text_layer if key == 13 else None
+    app_factory = mock.Mock(
+        return_value=SimpleNamespace(project=SimpleNamespace(compositions=[composition]))
+    )
+    with pytest.raises(HostScriptError, match="999"):
+        update_layer(
+            1,
+            13,
+            text="Updated",
+            position=[100, 200],
+            property_name="opacity",
+            keyframes=[{"time": 0, "value": 50}],
+            move="before",
+            relative_to=999,
+            app_factory=app_factory,
+        )
+    text_layer.set_source_text.assert_not_called()
+    text_layer.set_transform.assert_not_called()
+    text_layer.set_keyframes.assert_not_called()
+    text_layer.move_before.assert_not_called()
+
+
+def test_update_layer_style_only_with_missing_move_target_performs_zero_writes():
+    text_layer = layer(id=13)
+    for method in ("set_source_text", "set_transform", "set_keyframes", "move_after"):
+        setattr(text_layer, method, mock.Mock(return_value=text_layer))
+    composition = item(layers=[text_layer])
+    composition.get_layer_by_id = mock.Mock(
+        side_effect=lambda key: text_layer if key == 13 else None
+    )
+    app_factory = mock.Mock(
+        return_value=SimpleNamespace(project=SimpleNamespace(compositions=[composition]))
+    )
+    with pytest.raises(HostScriptError, match="Missing"):
+        update_layer(
+            1,
+            13,
+            text_properties={"fontSize": 42},
+            move="after",
+            relative_to="Missing",
+            app_factory=app_factory,
+        )
+    text_layer.set_source_text.assert_not_called()
+    text_layer.set_transform.assert_not_called()
+    text_layer.set_keyframes.assert_not_called()
+    text_layer.move_after.assert_not_called()
+
+
+def test_update_layer_composite_edit_with_valid_move_before_runs_in_order():
+    call_order = []
+    text_layer = layer(id=10, name="Title")
+    target_layer = layer(id=11, name="Anchor")
+    text_layer.set_source_text = mock.Mock(side_effect=lambda *a, **kw: call_order.append("text"))
+    text_layer.set_transform = mock.Mock(
+        side_effect=lambda *a, **kw: (call_order.append("transform"), text_layer)[1]
+    )
+    text_layer.set_keyframes = mock.Mock(
+        side_effect=lambda *a, **kw: (call_order.append("keyframes"), text_layer)[1]
+    )
+    text_layer.move_before = mock.Mock(
+        side_effect=lambda target: (call_order.append(("move_before", target.id)), text_layer)[1]
+    )
+    composition = item(layers=[text_layer, target_layer])
+    composition.get_layer_by_id = mock.Mock(
+        side_effect=lambda key: {10: text_layer, 11: target_layer}.get(key)
+    )
+    app_factory = mock.Mock(
+        return_value=SimpleNamespace(project=SimpleNamespace(compositions=[composition]))
+    )
+    result = update_layer(
+        1,
+        10,
+        text="Updated",
+        position=[100, 200],
+        property_name="opacity",
+        keyframes=[{"time": 0, "value": 50}],
+        move="before",
+        relative_to=11,
+        app_factory=app_factory,
+    )
+    assert result["updated"] is True
+    assert call_order == ["text", "transform", "keyframes", ("move_before", 11)]
+
+
+@pytest.mark.parametrize(
+    ("property_name", "keyframes", "match"),
+    [
+        ("opacity", [{}], r"keyframes\[0\]\.time is required"),
+        ("opacity", [{"time": 0, "value": 10}, {}], r"keyframes\[1\]\.time is required"),
+        ("opacity", [{"time": True, "value": 10}], "finite number"),
+        ("opacity", [{"time": "0", "value": 10}], "finite number"),
+        ("opacity", [{"time": float("nan"), "value": 10}], "finite number"),
+        (
+            "opacity",
+            [{"time": 0, "value": 10, "interpolation": "bogus"}],
+            "LINEAR, BEZIER, or HOLD",
+        ),
+        (
+            "opacity",
+            [{"time": 0, "value": 10, "outInterpolation": "step"}],
+            "LINEAR, BEZIER, or HOLD",
+        ),
+        ("opacity", [{"time": 0, "value": 10, "in_interpolation": 123}], "LINEAR, BEZIER, or HOLD"),
+        (
+            "opacity",
+            [{"time": 0, "value": 10, "inInterpolation": "bogus", "in_interpolation": "HOLD"}],
+            "LINEAR, BEZIER, or HOLD",
+        ),
+        (
+            "opacity",
+            [{"time": 0, "value": 10, "inInterpolation": None, "in_interpolation": "bogus"}],
+            "LINEAR, BEZIER, or HOLD",
+        ),
+        ("opacity", [{"time": 0, "inEase": {"influence": 0}}], "0.1 and 100"),
+        ("opacity", [{"time": 0, "inEase": {"influence": -5}}], "0.1 and 100"),
+        ("opacity", [{"time": 0, "out_ease": {"influence": 101}}], "0.1 and 100"),
+        ("opacity", [{"time": 0, "inEase": {"influence": 50, "speed": "fast"}}], "finite number"),
+        ("opacity", [{"time": 0, "inEase": {"influence": 50, "speed": None}}], "finite number"),
+        ("opacity", [{"time": 0, "inEase": {}}], "influence is required"),
+        ("opacity", [{"time": 0, "inEase": "bad"}], "ease object"),
+        ("opacity", [{"time": 0, "inEase": []}], "dimensions"),
+        (
+            "opacity",
+            [{"time": 0, "inEase": [{"influence": 50}, {"influence": 50}]}],
+            "dimensions",
+        ),
+        ("opacity", [{"time": 0, "value": [10, 20]}], "finite number"),
+        ("opacity", [{"time": 0, "value": None}], "finite number"),
+        ("position", [{"time": 0, "value": 50}], "2- or 3-element"),
+        ("position", [{"time": 0, "value": [10]}], "2- or 3-element"),
+        (
+            "scale",
+            [
+                {
+                    "time": 0,
+                    "inEase": [{"influence": 50}, {"influence": 50}],
+                    "outEase": [{"influence": 50}, {"influence": 50}, {"influence": 50}],
+                }
+            ],
+            "Conflicting ease array dimensions",
+        ),
+        (
+            "ADBE Scale",
+            [
+                {"time": 0, "in_ease": [{"influence": 50}, {"influence": 50}]},
+                {
+                    "time": 1,
+                    "outEase": None,
+                    "out_ease": [{"influence": 50}, {"influence": 50}, {"influence": 50}],
+                },
+            ],
+            "Conflicting ease array dimensions",
+        ),
+        (
+            "ADBE Custom",
+            [
+                {"time": 0, "inEase": [{"influence": 50}]},
+                {"time": 1, "outEase": [{"influence": 50}, {"influence": 50}]},
+            ],
+            "Conflicting ease array dimensions",
+        ),
+    ],
+)
+def test_update_layer_rejects_invalid_keyframe_entries_before_host_access(
+    property_name, keyframes, match
+):
+    app_factory = mock.Mock()
+    with pytest.raises(ValueError, match=match):
+        update_layer(
+            1,
+            13,
+            text="NEW",
+            rotation=12,
+            property_name=property_name,
+            keyframes=keyframes,
+            app_factory=app_factory,
+        )
+    app_factory.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("property_name", "keyframes"),
+    [
+        ("opacity", [{"time": 0, "value": 50, "interpolation": "hold"}]),
+        ("opacity", [{"time": 0, "value": 50, "inInterpolation": "Bezier"}]),
+        ("opacity", [{"time": 0, "inInterpolation": None, "in_interpolation": "HOLD"}]),
+        ("opacity", [{"time": 0, "inInterpolation": "HOLD", "in_interpolation": "bogus"}]),
+        ("opacity", [{"time": 0, "value": 50, "index": 1}, {"time": 0, "value": 60}]),
+        ("opacity", []),
+        ("opacity", [{"time": 0}]),
+        ("ADBE Rotate X", [{"time": 0, "value": 45, "inEase": {"influence": 60}}]),
+        (
+            "scale",
+            [
+                {
+                    "time": 0,
+                    "value": (100, 100, 100),
+                    "inEase": [
+                        {"speed": 0, "influence": 33},
+                        {"influence": 50},
+                        {"speed": 1, "influence": 70},
+                    ],
+                }
+            ],
+        ),
+        (
+            "scale",
+            [
+                {
+                    "time": 0,
+                    "inEase": [{"influence": 40}, {"influence": 50}],
+                    "outEase": [{"influence": 60}, {"influence": 70}],
+                },
+                {"time": 1, "in_ease": [{"influence": 45}, {"influence": 55}]},
+            ],
+        ),
+        (
+            "scale",
+            [
+                {
+                    "time": 0,
+                    "inEase": [{"influence": 40}, {"influence": 50}, {"influence": 60}],
+                },
+                {
+                    "time": 1,
+                    "outEase": [{"influence": 45}, {"influence": 55}, {"influence": 65}],
+                },
+            ],
+        ),
+        (
+            "scale",
+            [
+                {"time": 0, "inEase": {"influence": 50}},
+                {"time": 1, "outEase": [{"influence": 40}, {"influence": 60}]},
+            ],
+        ),
+        (
+            "scale",
+            [
+                {"time": 0, "inEase": [{"influence": 40}, {"influence": 60}]},
+                {"time": 1, "outEase": {"influence": 50}},
+            ],
+        ),
+        (
+            "ADBE Scale",
+            [
+                {
+                    "time": 0,
+                    "inEase": [{"influence": 40}, {"influence": 50}],
+                    "in_ease": [{"influence": 1}, {"influence": 2}, {"influence": 3}],
+                },
+                {
+                    "time": 1,
+                    "outEase": {"influence": 50},
+                    "out_ease": [{"influence": 1}, {"influence": 2}, {"influence": 3}],
+                },
+            ],
+        ),
+    ],
+)
+def test_update_layer_preserves_legacy_valid_keyframe_shapes(property_name, keyframes):
+    text_layer = layer(id=13)
+    text_layer.set_keyframes = mock.Mock(return_value=text_layer)
+    composition = item(layers=[text_layer], get_layer_by_id=mock.Mock(return_value=text_layer))
+    app = SimpleNamespace(
+        project=SimpleNamespace(compositions=[composition]),
+        require_method=mock.Mock(),
+    )
+    result = update_layer(
+        1,
+        13,
+        property_name=property_name,
+        keyframes=keyframes,
+        app_factory=lambda: app,
+    )
+    assert result["updated"] is True
+    text_layer.set_keyframes.assert_called_once_with(property_name, keyframes)
+
+
+@pytest.mark.parametrize("bad_selector", [True, False, [43], {"id": 43}, 1.5])
+@pytest.mark.parametrize("target", ["composition", "layer", "relative_to"])
+def test_update_layer_rejects_invalid_selector_types_before_host_access(bad_selector, target):
+    app_factory = mock.Mock()
+    kwargs = {
+        "composition": 1,
+        "layer": 13,
+        "text": "NEW",
+        "rotation": 12,
+    }
+    if target == "relative_to":
+        kwargs["move"] = "before"
+        kwargs["relative_to"] = bad_selector
+    else:
+        kwargs[target] = bad_selector
+    with pytest.raises(ValueError, match=target):
+        update_layer(app_factory=app_factory, **kwargs)
+    app_factory.assert_not_called()
+
+
+@pytest.mark.parametrize("selector", [13, "13", "Title", None])
+def test_update_layer_allows_valid_layer_selector_types(selector):
+    target_layer = layer(id=13, name="Title", selected=True)
+    target_layer.set_transform = mock.Mock(return_value=target_layer)
+    composition = item(
+        layers=[target_layer],
+        selected_layers=[target_layer],
+        get_layer_by_id=mock.Mock(return_value=target_layer if selector in (13, "13") else None),
+    )
+    app_factory = mock.Mock(
+        return_value=SimpleNamespace(project=SimpleNamespace(compositions=[composition]))
+    )
+    result = update_layer(1, selector, rotation=15, app_factory=app_factory)
+    assert result["updated"] is True
+    target_layer.set_transform.assert_called_once()
+
+
 def test_render_queue_tools_cover_queue_control_items_and_output_modules(tmp_path):
     module = output_module()
     module.set_output_path = mock.Mock(return_value=module)
