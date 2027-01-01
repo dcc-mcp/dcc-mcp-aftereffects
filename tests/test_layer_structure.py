@@ -738,32 +738,32 @@ def test_remove_layer_rejects_non_int_raw_num_layers_before_write(tmp_path, bad_
 
 
 @pytest.mark.parametrize(
-    ("remove_result", "fresh_count", "remaining"),
+    ("remove_result", "fresh_count", "remaining", "expected_match"),
     [
-        (False, None, None),
-        ("false", None, None),
-        ({"ok": False}, None, None),
-        (1, None, None),
-        (None, None, None),
-        (True, 2, None),
-        (True, True, None),
-        (True, False, None),
-        (True, "1", None),
-        (True, 1.0, None),
-        (True, 1.9, None),
-        (True, -1, None),
-        (True, None, None),
-        (True, 1, None),
-        (True, 1, [LAYER]),
-        (True, 1, []),
-        (True, 1, [{"id": 0, "compId": 7}]),
-        (True, 1, [PARENT, {**PARENT}]),
-        (AdobeTimeoutError("timeout"), None, None),
-        (TimeoutError("socket"), None, None),
+        (False, None, None, "boolean true"),
+        ("false", None, None, "boolean true"),
+        ({"ok": False}, None, None, "boolean true"),
+        (1, None, None, "boolean true"),
+        (None, None, None, "boolean true"),
+        (True, 2, [PARENT], "layer count"),
+        (True, True, [PARENT], "layer count"),
+        (True, False, [PARENT], "layer count"),
+        (True, "1", [PARENT], "layer count"),
+        (True, 1.0, [PARENT], "layer count"),
+        (True, 1.9, [PARENT], "layer count"),
+        (True, -1, [PARENT], "layer count"),
+        (True, None, [PARENT], "layer count"),
+        (True, 1, None, "Inspect layer IDs"),
+        (True, 1, [LAYER], "still exists"),
+        (True, 1, [], "did not match"),
+        (True, 1, [{"id": 0, "compId": 7}], "Inspect layer IDs"),
+        (True, 1, [PARENT, {**PARENT}], "Inspect layer IDs"),
+        (AdobeTimeoutError("timeout"), None, None, "Inspect layer IDs"),
+        (TimeoutError("socket"), None, None, "Inspect layer IDs"),
     ],
 )
 def test_remove_layer_failure_paths_never_report_success(
-    tmp_path, remove_result, fresh_count, remaining
+    tmp_path, remove_result, fresh_count, remaining, expected_match
 ):
     project_path = str(tmp_path / "shot.aep")
     responses = [
@@ -773,17 +773,15 @@ def test_remove_layer_failure_paths_never_report_success(
         [LAYER, PARENT],
         remove_result,
     ]
-    if fresh_count is not None:
+    if remove_result is True:
         responses.append([{**COMP, "numLayers": fresh_count}])
         if remaining is not None or fresh_count == 1:
             responses.append(remaining)
-    elif remove_result is True:
-        responses.append([{**COMP, "numLayers": None}])
     client = Mock(target="default")
     client.capabilities.return_value = capability_payload(methods={"layer": ["remove"]})
     client.call.side_effect = responses
     app = AfterEffects(client=client)
-    with pytest.raises(HostScriptError, match="Inspect layer IDs") as caught:
+    with pytest.raises(HostScriptError, match=expected_match) as caught:
         remove_layer(7, 31, expected_project_path=project_path, app_factory=lambda: app)
     assert caught.value.data["composition_id"] == 7
     assert caught.value.data["layer_id"] == 31
