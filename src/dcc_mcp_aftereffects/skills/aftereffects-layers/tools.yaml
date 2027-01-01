@@ -105,19 +105,30 @@ tools:
     description: >-
       Change a layer's 3D switch, parent, timing (in_point, out_point, start_time),
       enabled, or locked state by stable ID and read back the result.
-      expected_project_path is a pre-write check only (not a host-side atomic lock).
+      expected_project_path is required when changing timing, enabled, or locked
+      (pre-write check only, not a host-side atomic lock).
     input_schema:
       type: object
       additionalProperties: false
       required: [composition_id, layer_id]
-      anyOf:
-        - required: [three_d_layer]
-        - required: [parent_id]
-        - required: [in_point]
-        - required: [out_point]
-        - required: [start_time]
-        - required: [enabled]
-        - required: [locked]
+      allOf:
+        - anyOf:
+            - required: [three_d_layer]
+            - required: [parent_id]
+            - required: [in_point]
+            - required: [out_point]
+            - required: [start_time]
+            - required: [enabled]
+            - required: [locked]
+        - if:
+            anyOf:
+              - required: [in_point]
+              - required: [out_point]
+              - required: [start_time]
+              - required: [enabled]
+              - required: [locked]
+          then:
+            required: [expected_project_path]
       properties:
         composition_id: {type: integer, minimum: 1}
         layer_id: {type: integer, minimum: 1}
@@ -134,7 +145,7 @@ tools:
         expected_project_path:
           type: string
           minLength: 1
-          description: Optional absolute saved project path checked before dispatch (not atomic against concurrent project switches).
+          description: Absolute saved project path checked before dispatch (required for timing/enabled/locked; not atomic against concurrent project switches).
     read_only: false
     destructive: true
     idempotent: false
@@ -145,18 +156,18 @@ tools:
   - name: duplicate_layer
     description: >-
       Duplicate a layer by stable composition_id and layer_id and read back the new
-      layer ID. expected_project_path is a pre-write check only (not a host-side atomic lock).
+      layer ID. Requires expected_project_path as a pre-write check (not a host-side atomic lock).
     input_schema:
       type: object
       additionalProperties: false
-      required: [composition_id, layer_id]
+      required: [composition_id, layer_id, expected_project_path]
       properties:
         composition_id: {type: integer, minimum: 1}
         layer_id: {type: integer, minimum: 1}
         expected_project_path:
           type: string
           minLength: 1
-          description: Optional absolute saved project path checked before dispatch (not atomic against concurrent project switches).
+          description: Required absolute saved project path checked before dispatch (not atomic against concurrent project switches).
     read_only: false
     destructive: false
     idempotent: false
@@ -167,18 +178,18 @@ tools:
   - name: remove_layer
     description: >-
       Remove an unlocked layer by stable composition_id and layer_id and confirm its
-      absence by readback. expected_project_path is a pre-write check only (not a host-side atomic lock).
+      absence by readback. Requires expected_project_path as a pre-write check (not a host-side atomic lock).
     input_schema:
       type: object
       additionalProperties: false
-      required: [composition_id, layer_id]
+      required: [composition_id, layer_id, expected_project_path]
       properties:
         composition_id: {type: integer, minimum: 1}
         layer_id: {type: integer, minimum: 1}
         expected_project_path:
           type: string
           minLength: 1
-          description: Optional absolute saved project path checked before dispatch (not atomic against concurrent project switches).
+          description: Required absolute saved project path checked before dispatch (not atomic against concurrent project switches).
     read_only: false
     destructive: true
     idempotent: false

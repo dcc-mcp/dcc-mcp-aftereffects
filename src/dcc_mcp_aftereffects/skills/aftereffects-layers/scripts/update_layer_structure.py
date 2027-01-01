@@ -27,6 +27,7 @@ def main(**kwargs):
                 possible_solutions=_WRITE_DISPATCHED_SOLUTIONS,
                 include_traceback=False,
                 adobepy=diagnostics,
+                **exc.data,
             )
         return adobe_exception(
             exc,
