@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.14.0](https://github.com/dcc-mcp/dcc-mcp-aftereffects/compare/v0.13.0...v0.14.0) (2027-01-01)
+
+
+### Features
+
+* **layers:** extend update_layer_structure and add duplicate_layer/remove_layer ([6e7c4dc](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/6e7c4dca151306076d96314b46ad7570bb53e415))
+
+
+### Bug Fixes
+
+* **layers:** enforce M1b project guard, lock-state checks, strict remove readback, and corrupt payload handling ([078a10a](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/078a10a4996b7a673b2fee3e01f096cbdb52fd6b))
+* **layers:** validate raw enabled/locked booleans on update_layer_structure readback ([#86](https://github.com/dcc-mcp/dcc-mcp-aftereffects/issues/86)) ([b5a27bd](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/b5a27bd225acc5348ac56dd0773b3abc278f8147))
+* **layers:** validate raw locked/numLayers before SDK coercion and catch OverflowError ([c7794fc](https://github.com/dcc-mcp/dcc-mcp-aftereffects/commit/c7794fc1ea960951ea879c61ff4f2743976b3bb4))
+
 ## [0.13.0](https://github.com/dcc-mcp/dcc-mcp-aftereffects/compare/v0.12.0...v0.13.0) (2027-01-01)
 
 
